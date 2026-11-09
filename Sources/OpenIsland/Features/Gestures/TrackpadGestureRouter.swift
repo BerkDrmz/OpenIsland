@@ -3,8 +3,7 @@ import IslandCore
 
 /// Ada üzerindeki iki parmak trackpad kaydırmalarını jestlere çevirir.
 ///
-/// - Yatay kaydırma (tek tetik/jest): sola → sonraki parça, sağa → önceki parça (`reversesTrackDirection` ile tersi);
-///   kanatta Pomodoro süresi görünürken iki yön de kanadı gizler.
+/// - Yatay kaydırma (tek tetik/jest): sola → sonraki parça, sağa → önceki parça (`reversesTrackDirection` ile tersi).
 /// - Dikey kaydırma (sürekli): yukarı → ses artar, aşağı → ses azalır.
 /// - Genişletilmiş görünümde olaylar içeriğe (ScrollView'lar) bırakılır.
 /// "Doğal kaydırma" ayarı `isDirectionInvertedFromDevice` ile normalize edilir; böylece jest
@@ -16,7 +15,6 @@ final class TrackpadGestureRouter {
     var onNextTrack: () -> Void = {}
     var onPreviousTrack: () -> Void = {}
     var onVolumeStep: (Float) -> Void = { _ in }
-    var onDismissTimer: () -> Void = {}
     /// Ayar: sağa kaydırma sonraki parçaya geçer (dikey ses jesti etkilenmez).
     var reversesTrackDirection = false
 
@@ -30,7 +28,7 @@ final class TrackpadGestureRouter {
     private let volumeStepDistance: CGFloat = 12
 
     /// `true` dönerse olay tüketilir.
-    func handle(_ event: NSEvent, phase: IslandPhase, restingActivity: CompactActivity?) -> Bool {
+    func handle(_ event: NSEvent, phase: IslandPhase) -> Bool {
         guard event.hasPreciseScrollingDeltas else { return false } // fare tekerleği
         if case .expanded = phase { return false }
         if !event.momentumPhase.isEmpty { return true }
@@ -51,12 +49,7 @@ final class TrackpadGestureRouter {
             switch axis {
             case .horizontal where !didTriggerTrack && abs(accumulated.width) > trackSwipeDistance:
                 didTriggerTrack = true
-                switch HorizontalSwipeAction.resolve(restingActivity: restingActivity, fingerMovedLeft: accumulated.width < 0,
-                                                     reversesTrackDirection: reversesTrackDirection) {
-                case .nextTrack: onNextTrack()
-                case .previousTrack: onPreviousTrack()
-                case .dismissTimer: onDismissTimer()
-                }
+                (accumulated.width < 0) != reversesTrackDirection ? onNextTrack() : onPreviousTrack()
             case .vertical:
                 volumeRemainder += fingerUp
                 while abs(volumeRemainder) >= volumeStepDistance {

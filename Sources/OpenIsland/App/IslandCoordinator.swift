@@ -15,7 +15,6 @@ final class IslandCoordinator {
     private var controllers: [CGDirectDisplayID: NotchWindowController] = [:]
     private let gestures = TrackpadGestureRouter()
     private var scrollMonitor: Any?
-    private var isTimerWingDismissed = false
     private var accessibilityObserver: NSObjectProtocol?
     private var accessibilityCheck: Task<Void, Never>?
     private var isAccessibilityTrusted = AXIsProcessTrusted()
@@ -155,9 +154,9 @@ final class IslandCoordinator {
         model.send(.demoModeChanged(isOn: environment.preferences.demoMode))
     }
 
-    /// Kanatlardaki zamanlayıcı etkinliği: zamanlayıcı çalışıyor, ayar açık ve bu çalışmada kaydırılarak gizlenmedi.
+    /// Kanatlardaki zamanlayıcı etkinliği: zamanlayıcı çalışıyor ve ayar açık.
     private var showsTimerActivity: Bool {
-        environment.focusTimer.isRunning && environment.preferences.timerActivity && !isTimerWingDismissed
+        environment.focusTimer.isRunning && environment.preferences.timerActivity
     }
 
     private func broadcast(_ event: IslandEvent) {
@@ -222,10 +221,8 @@ final class IslandCoordinator {
         env.media.onPlaybackChange = { [weak self] isPlaying in
             self?.broadcast(.mediaPlaybackChanged(isPlaying: isPlaying))
         }
-        env.focusTimer.onRunningChange = { [weak self] isRunning in
+        env.focusTimer.onRunningChange = { [weak self] _ in
             guard let self else { return }
-            // Kaydırarak gizlenen kanat yalnız o çalışma için gizli kalır; sonraki başlatmada süre yine görünür.
-            if !isRunning { self.isTimerWingDismissed = false }
             self.broadcast(.timerRunningChanged(isRunning: self.showsTimerActivity))
         }
         env.shelf.onCountChange = { [weak self] count in
@@ -313,11 +310,6 @@ final class IslandCoordinator {
         gestures.onNextTrack = { env.media.nextTrack() }
         gestures.onPreviousTrack = { env.media.previousTrack() }
         gestures.onVolumeStep = { env.hud.adjustVolume(by: $0) }
-        gestures.onDismissTimer = { [weak self] in
-            guard let self else { return }
-            self.isTimerWingDismissed = true
-            self.broadcast(.timerRunningChanged(isRunning: self.showsTimerActivity))
-        }
     }
 
     // MARK: - Girdi
@@ -336,7 +328,7 @@ final class IslandCoordinator {
         guard environment.preferences.gesturesEnabled,
               let controller = controllers.values.first(where: { $0.panel === event.window || $0.sensor === event.window })
         else { return false }
-        return gestures.handle(event, phase: controller.model.machine.phase, restingActivity: controller.model.machine.restingActivity)
+        return gestures.handle(event, phase: controller.model.machine.phase)
     }
 
     private func applyFullscreenState() {
