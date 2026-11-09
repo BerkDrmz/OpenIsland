@@ -342,7 +342,8 @@ final class IslandCoordinator {
         guard event.clickCount == 2, timer.isRunning, environment.preferences.timerActivity,
               let window = event.window,
               controllers.values.contains(where: { $0.panel === window || $0.sensor === window }),
-              let hit = window.contentView?.hitTest(event.locationInWindow), !Self.handlesClicks(hit)
+              let content = window.contentView, let hit = content.hitTest(event.locationInWindow),
+              !Self.handlesClicks(hit, within: content)
         else { return }
         timer.isWingHidden.toggle()
         if environment.preferences.hapticsEnabled {
@@ -350,15 +351,18 @@ final class IslandCoordinator {
         }
     }
 
-    /// Görünüm ya da üstlerinden biri tıklamayı kendisi işliyor mu (kontrol, metin ya da kendi `mouseDown`ı olan
-    /// görünüm)? Kapalı adanın görünmez sensörü sayılmaz: onun tıklaması adayı açmaktan ibarettir.
-    private static func handlesClicks(_ view: NSView) -> Bool {
+    /// Görünüm ya da adanın içindeki üstlerinden biri tıklamayı kendisi işliyor mu (kontrol, metin ya da kendi
+    /// `mouseDown`ı olan görünüm)? Tarama içerik görünümünde durur: pencerenin çerçeve görünümü (`NSNextStepFrame`)
+    /// kendi `mouseDown`ını taşır ve her tıklamayı "işlenmiş" gösterir. Kapalı adanın görünmez sensörü sayılmaz: onun
+    /// tıklaması adayı açmaktan ibarettir.
+    static func handlesClicks(_ view: NSView, within content: NSView) -> Bool {
         let base = class_getMethodImplementation(NSView.self, #selector(NSView.mouseDown(with:)))
         var node: NSView? = view
         while let current = node {
             if current is SensorView { return false }
             if current is NSControl || current is NSText { return true }
             if class_getMethodImplementation(type(of: current), #selector(NSView.mouseDown(with:))) != base { return true }
+            if current === content { return false }
             node = current.superview
         }
         return false

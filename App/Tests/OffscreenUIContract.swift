@@ -327,6 +327,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         container.suspend();check(fake.hides==2,"suspending a completed fade released owner twice")
         checkSettingsPersistence(env)
         checkPrivateClipboardFormats(root)
+        checkDoubleClickTargets(env)
         container.removeFromSuperview();panel.close();model.cancelPendingEffects();env.shutdown()
         let data:[String:Any]=["checks":checks,"failures":failures,"status":failures.isEmpty ? "PASS":"FAIL",
                               "storageRoot":AppPaths.support.path,"defaultsSuite":ProcessInfo.processInfo.environment["OPENISLAND_TEST_DEFAULTS"]!,
@@ -338,6 +339,29 @@ private final class CountingSymbolDescriptionImage: NSImage {
     }
     /// Native action/serialization coverage, deliberately without a coordinator.
     /// This must not register login items or enable global app-closing monitors.
+    /// Adaya çift tıklama (Pomodoro kanadını gizleme) yalnız boş yerde ve yazıların üstünde çalışır; düğmeler kendi
+    /// tıklamasını korur. Gerçek bir panel penceresinde, koordinatörün kullandığı isabet yoluyla denetlenir.
+    private func checkDoubleClickTargets(_ env: AppEnvironment) {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        let content = FlippedView(frame: CGRect(x: 0, y: 0, width: 640, height: 200))
+        panel.contentView = content
+        let focus = FocusPanelView(timer: env.focusTimer)
+        focus.frame = content.bounds
+        content.addSubview(focus)
+        focus.layoutSubtreeIfNeeded()
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        func handles(_ view: NSView, _ point: CGPoint? = nil) -> Bool? {
+            let p = view.convert(point ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            guard let hit = content.hitTest(p) else { return nil }
+            return IslandCoordinator.handlesClicks(hit, within: content)
+        }
+        let countdown = all(focus).compactMap { $0 as? TextLabel }.first
+        let button = all(focus).first { $0 is IconButtonView }
+        check(countdown.flatMap { handles($0) } == false, "double-click on the Pomodoro countdown is treated as a control click")
+        check(button.flatMap { handles($0) } == true, "double-click on the Pomodoro play button would also hide the wing")
+        check(handles(focus, CGPoint(x: 2, y: 2)) == false, "double-click on empty island space is treated as a control click")
+    }
+
     private func checkSettingsPersistence(_ env: AppEnvironment) {
         let suite=ProcessInfo.processInfo.environment["OPENISLAND_TEST_DEFAULTS"]!
         let defaults=UserDefaults(suiteName:suite)!
