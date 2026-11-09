@@ -17,7 +17,7 @@ Boşta gereksiz işlem yapmamaya odaklanır.
 | Quick Mirror | FaceTime kamerası, aynalı daire önizleme |
 | Hover ile açılma | Ön ayarlar: Kapalı / Hızlı (60 ms) / Normal (100 ms) / Rahat (250 ms); ayrılınca söner; ⌃⌥⌘I ile klavyeden, Esc ile kapanır |
 | Geçici bildirimler | Pil/şarj (adaptör, %20, %10, %100), AirPods/kulaklık bağlandı-ayrıldı, parça değişimi, toplantı hatırlatması, Pomodoro, indirme/aktarım sonucu, AirDrop, kilit açma, ağ yolu değişimi, harici ekran — tek sunum modeli, deterministik öncelik |
-| Canlı etkinlikler | Kanatlarda indirme/aktarım halkası ve yüzde (App Store dahil, macOS ilerleme yayını sağladığında), Pomodoro geri sayımı, çalan müzik |
+| Canlı etkinlikler | Kanatlarda indirme/aktarım halkası ve yüzde (App Store dahil, macOS ilerleme yayını sağladığında), Pomodoro geri sayımı (kalan dakika; Ayarlar → Sistem entegrasyonu'ndan kapatılabilir), çalan müzik |
 | Dosya rafı | Çift bölge (raf + AirDrop), çoklu seçim, Quick Look, topluca sürükleme, yeniden açılışta kalıcı, Fotoğraflar/Mail'den file promise; dosya işlemleri: Zip'le, Arşivi aç, Resmi sıkıştır, Yolu kopyala |
 | Araçlar | Pano geçmişi + bağlantıdan indirme, Pomodoro, takvim (etkinlik → Takvim'de açılır, Katıl → toplantı), Apple Anımsatıcılar (bugün, tamamla, ekle; başlık → Anımsatıcılar), Quick Notes, uygulama/bağlantı/Shortcuts başlatıcı; isteğe bağlı kaldırıcı ve önbellek temizleyici |
 | Sistem | Eşit yükseklikte CPU/GPU, bellek ve ekran kontrol sütunları; disklerin kullanılabilir alanı. Sıcaklık, eşleşen sensör grubunun son okumadaki en yüksek geçerli değeridir; ortalama veya geçmiş tepe tutulmaz. CPU/GPU sensör gruplaması belgelenmemiştir. Canlı ölçüm yalnızca sekme görünürken çalışır; desteklenmeyen sensörler değer uydurmadan gösterilir |
