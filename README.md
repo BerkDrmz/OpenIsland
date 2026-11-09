@@ -26,7 +26,7 @@ Boşta gereksiz işlem yapmamaya odaklanır.
 | Bağlantıdan indirme | Pano'daki **İndir**: YouTube, Facebook, X ve TikTok video bağlantısı; **Video + ses / Yalnız video / Yalnız ses**, kaynakta gerçekten bulunan kaliteler (büyütme yok), yeniden kodlamadan birleştirme. YouTube için isteğe bağlı motor ilk kullanımda onayla indirilir — ayrıntılar aşağıda |
 | Bağlantı temizleme | Pano'daki bağlantıya sağ tık → **Takipsiz bağlantıyı kopyala**. Yalnızca tanımlı UTM/tıklama takip parametrelerini çevrimdışı kaldırır; asıl geçmiş kaydını ve diğer parametreleri korur. Bilinen imzalı/kimlik bilgili bağlantılar değiştirilmez; otomatik izleme veya ağ isteği yoktur |
 | Dock pencere önizlemeleri | Dock simgesine gelince yapay bekleme olmadan uygulamanın açık ve küçültülmüş pencere kartları açılır; küçük resimler hazır oldukça yüklenir; önizlemeye tıklayınca seçili pencereye geçilir. Ayarlar → Genel'den kapatılabilir. Erişilebilirlik ve ekran erişimi gerekir; gösterilen kartlar için tek kare alınır, ses/video/dosya kaydı ve boşta pencere taraması yapılmaz. Panel kapanınca görüntüler bırakılır |
-| Jestler | İki parmak yatay: parça (yön ters çevrilebilir); dikey: ses |
+| Jestler | İki parmak yatay: parça (yön ters çevrilebilir); kanatta Pomodoro süresi görünürken kanadı o çalışma için gizler; dikey: ses |
 | Ada menüsü | Sağ tık: adayı aç/kapat, açık tut, demo modu (ekran kaydı için ada kendiliğinden kapanmaz), Ayarlar, Çık |
 | Çentiksiz ekranlar | Harici monitör ve çentiksiz Mac'lerde menü çubuğunun hemen altında yüzen ada |
 | Tam ekran | Akıllı (varsayılan) / Her zaman göster / Her zaman gizle |
