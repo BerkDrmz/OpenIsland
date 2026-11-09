@@ -147,11 +147,16 @@ final class IslandCoordinator {
     /// Yeni oluşturulan adayı mevcut servis durumlarıyla eşitler.
     private func syncContext(into model: IslandViewModel) {
         model.send(.mediaPlaybackChanged(isPlaying: environment.media.isPlaying))
-        model.send(.timerRunningChanged(isRunning: environment.focusTimer.isRunning))
+        model.send(.timerRunningChanged(isRunning: showsTimerActivity))
         model.send(.shelfCountChanged(environment.shelf.items.count))
         model.send(.transferActiveChanged(isActive: environment.transfers.isActive))
         model.send(.holdChanged(isHeld: environment.hold.isHeld))
         model.send(.demoModeChanged(isOn: environment.preferences.demoMode))
+    }
+
+    /// Kanatlardaki zamanlayıcı etkinliği: zamanlayıcı çalışıyor ve ayar açık.
+    private var showsTimerActivity: Bool {
+        environment.focusTimer.isRunning && environment.preferences.timerActivity
     }
 
     private func broadcast(_ event: IslandEvent) {
@@ -216,8 +221,9 @@ final class IslandCoordinator {
         env.media.onPlaybackChange = { [weak self] isPlaying in
             self?.broadcast(.mediaPlaybackChanged(isPlaying: isPlaying))
         }
-        env.focusTimer.onRunningChange = { [weak self] isRunning in
-            self?.broadcast(.timerRunningChanged(isRunning: isRunning))
+        env.focusTimer.onRunningChange = { [weak self] _ in
+            guard let self else { return }
+            self.broadcast(.timerRunningChanged(isRunning: self.showsTimerActivity))
         }
         env.shelf.onCountChange = { [weak self] count in
             self?.broadcast(.shelfCountChanged(count))
@@ -422,6 +428,7 @@ final class IslandCoordinator {
         if prefs.networkNotices { environment.network.start() } else { environment.network.stop() }
         if prefs.batteryNotices { environment.power.start() } else { environment.power.stop() }
         if prefs.transferActivity { environment.transfers.start() } else { environment.transfers.stop() }
+        broadcast(.timerRunningChanged(isRunning: showsTimerActivity))
         if prefs.effectiveFullscreenBehavior == .alwaysShow { environment.fullscreen.stop() } else { environment.fullscreen.start() }
         applyFullscreenState()
     }

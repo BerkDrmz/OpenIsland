@@ -298,6 +298,7 @@ enum SettingsContent {
                 toggle(p, "Medya jestini ters çevir (sağa kaydır: sonraki parça)", \.reversesMediaSwipe, symbol: "arrow.left.arrow.right",
                        tint: .systemBlue, enabled: { p.gesturesEnabled }),
                 toggle(p, "İndirme / aktarım canlı etkinliği", \.transferActivity, symbol: "arrow.down.circle.fill", tint: .systemTeal),
+                toggle(p, "Pomodoro canlı etkinliği (kalan dakika)", \.timerActivity, symbol: "timer", tint: .systemRed),
             ]),
         ])
     }

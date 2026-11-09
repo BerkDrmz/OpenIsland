@@ -182,6 +182,7 @@ private struct ModuleSettings: View {
                 Toggle("Medya jestini ters çevir (sağa kaydır: sonraki parça)", isOn: $preferences.reversesMediaSwipe)
                     .disabled(!preferences.gesturesEnabled)
                 Toggle("İndirme / aktarım canlı etkinliği", isOn: $preferences.transferActivity)
+                Toggle("Pomodoro canlı etkinliği (kalan dakika)", isOn: $preferences.timerActivity)
             }
         }
         .formStyle(.grouped)

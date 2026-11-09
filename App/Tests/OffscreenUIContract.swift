@@ -360,7 +360,8 @@ private final class CountingSymbolDescriptionImage: NSImage {
             "Sıcaklık, parlaklık ve klavye ışığı":"systemPrivateSensors",
             "Trackpad jestleri (yatay: parça, dikey: ses)":"gesturesEnabled",
             "Medya jestini ters çevir (sağa kaydır: sonraki parça)":"reversesMediaSwipe",
-            "İndirme / aktarım canlı etkinliği":"transferActivity"
+            "İndirme / aktarım canlı etkinliği":"transferActivity",
+            "Pomodoro canlı etkinliği (kalan dakika)":"timerActivity"
         ]
         func all(_ v:NSView)->[NSView] { [v]+v.subviews.flatMap(all) }
         let forms=[SettingsContent.general(env),SettingsContent.notifications(env),SettingsContent.system(env),SettingsContent.modules(env.preferences)]

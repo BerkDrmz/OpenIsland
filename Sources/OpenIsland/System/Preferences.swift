@@ -40,6 +40,9 @@ final class Preferences {
     var trackChangeNotices: Bool { didSet { persist(trackChangeNotices, "trackChangeNotices") } }
     var meetingReminders: Bool { didSet { persist(meetingReminders, "meetingReminders") } }
     var transferActivity: Bool { didSet { persist(transferActivity, "transferActivity") } }
+    /// Çalışan Pomodoro'nun kalan dakikası kapalı adanın kanatlarında gösterilir; kapalıysa zamanlayıcı yine çalışır,
+    /// yalnız ada kanat açmaz (bitiş bildirimi değişmez).
+    var timerActivity: Bool { didSet { persist(timerActivity, "timerActivity") } }
     var globalHotKey: Bool { didSet { persist(globalHotKey, "globalHotKey") } }
     var unlockNotices: Bool { didSet { persist(unlockNotices, "unlockNotices") } }
     var fullscreenBehavior: FullscreenBehavior { didSet { persist(fullscreenBehavior.rawValue, "fullscreenBehavior") } }
@@ -133,6 +136,7 @@ final class Preferences {
         trackChangeNotices = bool("trackChangeNotices", true)
         meetingReminders = bool("meetingReminders", true)
         transferActivity = bool("transferActivity", true)
+        timerActivity = bool("timerActivity", true)
         globalHotKey = bool("globalHotKey", true)
         unlockNotices = bool("unlockNotices", true)
         fullscreenBehavior = FullscreenBehavior(rawValue: defaults.string(forKey: "fullscreenBehavior") ?? "") ?? .smart
