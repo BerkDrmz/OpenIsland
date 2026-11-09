@@ -48,6 +48,12 @@ final class FocusTimer {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored var onRunningChange: ((Bool) -> Void)?
+    /// Kalan süre bu çalışmada adanın kanatlarında gösterilmesin (adaya çift tıklama). Zamanlayıcı durunca sıfırlanır;
+    /// sonraki başlatmada süre yine görünür.
+    @ObservationIgnored var isWingHidden = false {
+        didSet { if isWingHidden != oldValue { onWingHiddenChange?() } }
+    }
+    @ObservationIgnored var onWingHiddenChange: (() -> Void)?
     /// Faz bittiğinde adada gösterilecek başlık.
     @ObservationIgnored var onPhaseFinished: ((String) -> Void)?
     @ObservationIgnored private var completionTask: Task<Void, Never>?
@@ -159,7 +165,10 @@ final class FocusTimer {
         let wasRunning = isRunning
         runState = state
         persistSession()
-        if wasRunning != isRunning { onRunningChange?(isRunning) }
+        if wasRunning != isRunning {
+            if !isRunning { isWingHidden = false }
+            onRunningChange?(isRunning)
+        }
     }
 
     // MARK: - Oturumun saklanması

@@ -15,6 +15,7 @@ final class IslandCoordinator {
     private var controllers: [CGDirectDisplayID: NotchWindowController] = [:]
     private let gestures = TrackpadGestureRouter()
     private var scrollMonitor: Any?
+    private var clickMonitor: Any?
     private var accessibilityObserver: NSObjectProtocol?
     private var accessibilityCheck: Task<Void, Never>?
     private var isAccessibilityTrusted = AXIsProcessTrusted()
@@ -41,6 +42,8 @@ final class IslandCoordinator {
         accessibilityCheck = nil
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
         scrollMonitor = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
         if let accessibilityObserver {
             DistributedNotificationCenter.default().removeObserver(accessibilityObserver)
         }
@@ -156,7 +159,7 @@ final class IslandCoordinator {
 
     /// Kanatlardaki zamanlayıcı etkinliği: zamanlayıcı çalışıyor ve ayar açık.
     private var showsTimerActivity: Bool {
-        environment.focusTimer.isRunning && environment.preferences.timerActivity
+        environment.focusTimer.isRunning && environment.preferences.timerActivity && !environment.focusTimer.isWingHidden
     }
 
     private func broadcast(_ event: IslandEvent) {
@@ -220,6 +223,10 @@ final class IslandCoordinator {
         env.media.onSessionEnd = { [weak self] in self?.broadcast(.mediaSessionEnded) }
         env.media.onPlaybackChange = { [weak self] isPlaying in
             self?.broadcast(.mediaPlaybackChanged(isPlaying: isPlaying))
+        }
+        env.focusTimer.onWingHiddenChange = { [weak self] in
+            guard let self else { return }
+            self.broadcast(.timerRunningChanged(isRunning: self.showsTimerActivity))
         }
         env.focusTimer.onRunningChange = { [weak self] _ in
             guard let self else { return }
@@ -321,6 +328,40 @@ final class IslandCoordinator {
             let consumed = MainActor.assumeIsolated { self?.routeScroll(event) ?? false }
             return consumed ? nil : event
         }
+        // Yalnız tıklamada çalışır; olay tüketilmez, ada her zamanki gibi tepki verir.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleDoubleClick(event) }
+            return event
+        }
+    }
+
+    /// Adanın boş bir yerine çift tıklama, kanattaki Pomodoro süresini bu çalışma için gizler; tekrar çift tıklama geri
+    /// getirir. Düğme, alan gibi tıklamayı kendisi işleyen bir öğeye yapılan çift tıklama sayılmaz (iki kez basılmış olur).
+    private func handleDoubleClick(_ event: NSEvent) {
+        let timer = environment.focusTimer
+        guard event.clickCount == 2, timer.isRunning, environment.preferences.timerActivity,
+              let window = event.window,
+              controllers.values.contains(where: { $0.panel === window || $0.sensor === window }),
+              let hit = window.contentView?.hitTest(event.locationInWindow), !Self.handlesClicks(hit)
+        else { return }
+        timer.isWingHidden.toggle()
+        if environment.preferences.hapticsEnabled {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+    }
+
+    /// Görünüm ya da üstlerinden biri tıklamayı kendisi işliyor mu (kontrol, metin ya da kendi `mouseDown`ı olan
+    /// görünüm)? Kapalı adanın görünmez sensörü sayılmaz: onun tıklaması adayı açmaktan ibarettir.
+    private static func handlesClicks(_ view: NSView) -> Bool {
+        let base = class_getMethodImplementation(NSView.self, #selector(NSView.mouseDown(with:)))
+        var node: NSView? = view
+        while let current = node {
+            if current is SensorView { return false }
+            if current is NSControl || current is NSText { return true }
+            if class_getMethodImplementation(type(of: current), #selector(NSView.mouseDown(with:))) != base { return true }
+            node = current.superview
+        }
+        return false
     }
 
     /// Dinlenmede jestler görünmez sensöre, açıkken görsel panele gelir.
