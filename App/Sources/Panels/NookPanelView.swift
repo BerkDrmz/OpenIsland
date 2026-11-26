@@ -62,7 +62,9 @@ final class NookPanelView: FlippedView, IslandPanel {
         media.didHide(); calendar.didHide(); reminders.didHide(); shortcuts.didHide()
     }
 
-    func prewarm() { calendar.prewarm(); shortcuts.prewarm() }
+    /// Müzik bileşeni de boşta hazırlanır: ilk Nook açılışında hazırlığı ana iş parçacığında ~39 ms sürüp açılışın sonunda
+    /// kare atlatıyordu (18 Kasım, gerçek kullanım kare günlüğü; ikinci açılışta 0,4 ms).
+    func prewarm() { media.prewarm(); calendar.prewarm(); shortcuts.prewarm() }
 
     override func layout() {
         super.layout()
@@ -143,6 +145,7 @@ private final class NookMediaWidgetView: FlippedView {
 
     func didShow() { observer.start() }
     func didHide() { observer.stop() }
+    func prewarm() { update() }
 
     private var artworkSize: CGSize {
         IslandLayoutEngine.artworkSlot(for: .expanded(.nook), metrics: model.metrics)?.rect.size ?? .zero

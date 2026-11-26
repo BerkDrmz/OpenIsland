@@ -401,6 +401,16 @@ final class IslandDiagnostics {
                     beginBenchmarkPhase("close")
                     model.send(.escapePressed)
                     model.send(.pointerExited)
+                    // Developer-only: OPENISLAND_BENCHMARK_REOPEN_MS=N, kapanış başladıktan N ms sonra imleç geri gelir
+                    // (hızlı yeniden açılış), sonra ada yeniden kapatılır.
+                    if hover, let raw = ProcessInfo.processInfo.environment["OPENISLAND_BENCHMARK_REOPEN_MS"],
+                       let reopen = Int(raw), (20...1000).contains(reopen) {
+                        try? await Task.sleep(for: .milliseconds(reopen))
+                        model.send(.pointerEntered)
+                        try? await Task.sleep(for: .seconds(1.5))
+                        model.send(.escapePressed)
+                        model.send(.pointerExited)
+                    }
                     try? await Task.sleep(for: .seconds(1.5))
                     endBenchmarkPhase("close")
                     guard !model.machine.isExpanded else { log("FAIL: open-close did not collapse"); return }

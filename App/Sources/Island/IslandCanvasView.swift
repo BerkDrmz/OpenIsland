@@ -423,11 +423,14 @@ final class IslandCanvasView: NSView {
     }
 
     private func tick(_ dt: Double) -> Bool {
+        let logging = FrameDriver.isLogging, t0 = logging ? CACurrentMediaTime() : 0
         width.step(dt); height.step(dt); topRadius.step(dt); bottomRadius.step(dt); topInset.step(dt); relax.step(dt)
         var surface = width.isActive || height.isActive || topRadius.isActive || bottomRadius.isActive
             || topInset.isActive || relax.isActive
         for slot in slots { surface = slot.step(dt) || surface }
+        let t1 = logging ? CACurrentMediaTime() : 0
         let mediaActive = media.step(dt)
+        let t2 = logging ? CACurrentMediaTime() : 0
         let finished = slots.filter { $0.isRemoving && $0.isFinished }
         for slot in finished {
             if slot.isExpanded, spareExpanded == nil, let view = slot.view as? ExpandedContentView {
@@ -444,7 +447,14 @@ final class IslandCanvasView: NSView {
             }
         }
         slots.removeAll { slot in finished.contains { $0 === slot } }
+        let t3 = logging ? CACurrentMediaTime() : 0
         applyFrame()
+        // Tanı: pahalı karelerde sürenin nereye gittiği (yalnız kare günlüğü açıkken).
+        if logging, CACurrentMediaTime() - t0 > 0.002 {
+            FrameDriver.note(String(format: "tick parts springs+slots=%.2f media.step=%.2f finish=%.2f applyFrame=%.2f [%@]",
+                                    (t1 - t0) * 1000, (t2 - t1) * 1000, (t3 - t2) * 1000, (CACurrentMediaTime() - t3) * 1000,
+                                    lastApplyFrameParts))
+        }
         // Müzik nabzı kanatta sürekli canlanabilir: kapatma işi yalnız yüzeyin durmasını bekler.
         if !surface, finished.isEmpty, let view = pendingSuspend {
             pendingSuspend = nil
@@ -459,8 +469,20 @@ final class IslandCanvasView: NSView {
         return surface || mediaActive || !finished.isEmpty
     }
 
+    private var lastApplyFrameParts = ""
+
     /// Canlanan değerleri katmanlara uygular (tek CATransaction, örtük animasyon yok).
     private func applyFrame() {
+        let logging = FrameDriver.isLogging
+        var marks: [CFTimeInterval] = logging ? [CACurrentMediaTime()] : []
+        defer {
+            if logging, marks.count == 4 {
+                marks.append(CACurrentMediaTime())
+                lastApplyFrameParts = String(format: "path=%.2f slots=%.2f media=%.2f commit=%.2f",
+                                             (marks[1] - marks[0]) * 1000, (marks[2] - marks[1]) * 1000,
+                                             (marks[3] - marks[2]) * 1000, (marks[4] - marks[3]) * 1000)
+            }
+        }
         guard bounds.width > 0 else { return }
         let metrics = model.metrics
         let canvas = bounds.size
@@ -490,12 +512,14 @@ final class IslandCanvasView: NSView {
             maskLayer.path = path
         }
         if let root = layer, !CATransform3DIsIdentity(root.sublayerTransform) { root.sublayerTransform = CATransform3DIdentity }
+        if logging { marks.append(CACurrentMediaTime()) }
         for slot in slots {
             let size = slot.view.fittingFrameSize(canvas: canvas, metrics: metrics)
             let frame = CGRect(x: (canvas.width - size.width) / 2, y: inset, width: size.width, height: size.height)
             if slot.view.frame != frame { slot.view.frame = frame }
             slot.apply()
         }
+        if logging { marks.append(CACurrentMediaTime()) }
         if media.frame != contentView.bounds { media.frame = contentView.bounds }
         if let overlay {
             // Hedef açık yüzeyin dikdörtgeni: ada maskesi açılırken görünümü kademeli ortaya çıkarır.
@@ -505,6 +529,7 @@ final class IslandCanvasView: NSView {
             if overlay.frame != frame { overlay.frame = frame }
         }
         media.apply(surfaceWidth: surfaceSize.width, canvasWidth: canvas.width, topInset: inset)
+        if logging { marks.append(CACurrentMediaTime()) }
         CATransaction.commit()
     }
 }
