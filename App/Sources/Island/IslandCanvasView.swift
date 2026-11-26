@@ -881,8 +881,12 @@ extension IslandCanvasView {
         }
     }
 
+    /// Ön hazırlık (100 ms'ye varan tek blok) bildirim/HUD ekrandayken de bekler: kilit açılış bildirimi oturum açılışında
+    /// tam bu sırada oynuyordu; çıkış hareketi bloğa denk gelince geç başlıyor ve kare atlıyordu (26 Kasım).
+    private var isPresentingTransient: Bool { model.notice != nil || model.hud != nil }
+
     private func prepareSpareExpanded() {
-        guard spareExpanded == nil, window != nil, !model.presentation.isExpanded, !hasSurfaceMotion else {
+        guard spareExpanded == nil, window != nil, !model.presentation.isExpanded, !hasSurfaceMotion, !isPresentingTransient else {
             if spareExpanded == nil, window != nil, !model.presentation.isExpanded { scheduleSpareExpanded(after: 0.25) }
             return
         }
@@ -933,7 +937,7 @@ extension IslandCanvasView {
 
     private func warmNextSparePanel() {
         guard let spare = spareExpanded, spare.isDormant, spare.hasBeenShown, spare.hasUnbuiltPanels, window != nil else { return }
-        guard !model.machine.isEngaged, !model.presentation.isExpanded, !hasSurfaceMotion else {
+        guard !model.machine.isEngaged, !model.presentation.isExpanded, !hasSurfaceMotion, !isPresentingTransient else {
             scheduleSparePanelWarmup(after: 0.5)
             return
         }

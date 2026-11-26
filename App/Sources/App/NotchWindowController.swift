@@ -297,7 +297,13 @@ final class NotchWindowController {
         if watchesReentry { startOutsideClickMonitor() } else { stopOutsideClickMonitor() }
     }
 
+    /// Geliştirici ölçümü sanal imleç olaylarını doğrudan modele gönderirken gerçek imleç ve dışarı tıklamalar adayı
+    /// etkilemez; yoksa ölçüm sırasında kullanıcının başka yere tıklaması adayı kapatıyordu. Yalnız doğrulama paketi.
+    private static let benchmarkOwnsPointer = ProcessInfo.processInfo.environment["OPENISLAND_BENCHMARK_V2"] != nil
+        && Bundle.main.bundleIdentifier?.hasPrefix("io.github.openisland.validation.") == true
+
     private func pointerDidEnter() {
+        guard !Self.benchmarkOwnsPointer else { return }
         PointerProbe.note("enter mouse=\(NSEvent.mouseLocation) hit=\(hitRect(for: targetLayout)) phase=\(model.machine.phase)")
         guard !isPointerInside else { return }
         isPointerInside = true
@@ -306,6 +312,7 @@ final class NotchWindowController {
     }
 
     private func pointerDidExit() {
+        guard !Self.benchmarkOwnsPointer else { return }
         PointerProbe.note("exit mouse=\(NSEvent.mouseLocation) hit=\(hitRect(for: targetLayout)) phase=\(model.machine.phase)")
         guard isPointerInside else { return }
         isPointerInside = false
@@ -417,7 +424,7 @@ final class NotchWindowController {
 
     /// Yalnızca tıklamada uyanır; fare hareketi dinlenmez (yeniden giriş sensörün işidir).
     private func startOutsideClickMonitor() {
-        guard outsideClickMonitors.isEmpty else { return }
+        guard outsideClickMonitors.isEmpty, !Self.benchmarkOwnsPointer else { return }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] _ in
             let location = NSEvent.mouseLocation
             MainActor.assumeIsolated { self?.handleClick(at: location) }
