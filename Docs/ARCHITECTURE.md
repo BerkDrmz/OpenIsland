@@ -346,14 +346,17 @@ içerik geçişlerine de `EnvironmentValues.islandMotionStyle` ile ulaşır.
 
 | Geçiş | Canlı (varsayılan) | Sakin |
 |---|---|---|
-| Açılma (→ expanded / drop) | `response 0,30`, `ζ 0,74` → tepe ~0,22 sn, ~%3 aşım | `response 0,44`, `ζ 0,78` → ~%2 aşım, yumuşak |
-| Kapanma | `response 0,22`, `ζ 1` → ~0,2 sn, aşımsız | `response 0,50`, `ζ 0,94` → sekmesiz, ~0,5 sn |
+| Açılma (→ expanded / drop) | `response 0,31`, `ζ 0,80` → tepe ~0,26 sn, ~%2 aşım | `response 0,44`, `ζ 0,78` → ~%2 aşım, yumuşak |
+| Kapanma | `response 0,23`, `ζ 1` → ~0,24 sn, aşımsız | `response 0,50`, `ζ 0,94` → sekmesiz, ~0,5 sn |
 | İmleç çıkınca kapanmadan önce bekleme | 0,18 sn | 0,35 sn |
-| Bildirim | `response 0,32`, `ζ 0,76` | `response 0,42`, `ζ 0,8` |
-| Hover kabarması (+10×4 pt) | `response 0,24`, `ζ 0,70` | `response 0,30`, `ζ 0,72` |
-| İçerik belirme / sönme | 30 ms gecikme, `response 0,22` / `0,12` | 60 ms gecikme, `0,34` / `0,16` |
+| Bildirim | `response 0,37`, `ζ 0,76` | `response 0,42`, `ζ 0,8` |
+| Hover kabarması (+10×4 pt) | `response 0,25`, `ζ 0,70` | `response 0,30`, `ζ 0,72` |
+| İçerik belirme / sönme | 20 ms gecikme, `response 0,23` / `0,13` | 60 ms gecikme, `0,34` / `0,16` |
 | HUD, sönümlenme | ortak: HUD `0,30 / ζ 0,86`, sönümlenme `0,55 / ζ 1` | ← |
 | Hareketi Azalt | `response 0,24`, `ζ 1`: aşım yok, içerik yalnızca opaklık | ← |
+
+Canlı değerleri 26 Kasım 2026'da kullanıcı isteğiyle ~%20 yavaşlatıldı (sönüm aynı); aşağıdaki cihaz ölçümü önceki
+değerlerle yapılmıştır.
 
 **Cihazda ölçülen (Canlı, Revizyon 18, ekrandan 13 ms aralıkla örnekleme):** açılışta alt kenar 0,15 sn'de hedefin
 %98'ine varır, 0,21 sn'de tepeye ulaşır (2,5 pt ≈ %2 aşım); kapanış ~0,15–0,2 sn. (NotchNook ölçümü: açılış tepesi

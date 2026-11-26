@@ -233,7 +233,7 @@ enum HoverPreset: String, CaseIterable, Identifiable {
 
 /// Ham değerler eski ayarlarla uyumludur ("natural", "expressive", "reduced"); yalnızca adlar ve Canlı'nın süreleri değişti.
 enum MotionStyle: String, CaseIterable, Identifiable {
-    /// Varsayılan. Hızlı: açılış ~0,22 sn'de tepe (~%3 aşım), kapanış ~0,2 sn (aşımsız), imleç çıkınca 0,10 sn bekleme.
+    /// Varsayılan. Hızlı: açılış ~0,26 sn'de tepe (~%3 aşım), kapanış ~0,24 sn (aşımsız), imleç çıkınca 0,10 sn bekleme.
     case expressive
     /// Sakin: ~%2 aşımlı yumuşak açılış (~0,44 sn), sekmesiz kapanış (~0,5 sn), 0,35 sn bekleme.
     case natural

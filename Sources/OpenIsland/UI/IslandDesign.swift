@@ -106,13 +106,13 @@ enum IslandMotion {
     /// İlk büyümeyi daha yumuşak yayar; yüzey ve içerik aynı yayı paylaşır.
     /// Kapanış: kritik sönüm, response 0,19 → ~0,18 sn'de %98, aşımsız (çentiğe sekmeden karışır).
     /// Ayarlar önizlemesi aynı sabitleri kullanır; ikisi birebir aynı hızdadır.
-    static let livelyExpand = Animation.spring(response: 0.26, dampingFraction: 0.8, blendDuration: 0.08)
-    static let livelyCollapse = Animation.spring(response: 0.19, dampingFraction: 1)
-    static let livelyNotice = Animation.spring(response: 0.32, dampingFraction: 0.76, blendDuration: 0.08)
-    static let livelyHover = Animation.spring(response: 0.21, dampingFraction: 0.7, blendDuration: 0.06)
-    static let livelyContentIn = Animation.spring(response: 0.19, dampingFraction: 1).delay(0.02)
-    static let livelyContentOut = Animation.spring(response: 0.11, dampingFraction: 1)
-    static let livelyResize = Animation.spring(response: 0.22, dampingFraction: 0.95, blendDuration: 0.06)
+    static let livelyExpand = Animation.spring(response: 0.31, dampingFraction: 0.8, blendDuration: 0.08)
+    static let livelyCollapse = Animation.spring(response: 0.23, dampingFraction: 1)
+    static let livelyNotice = Animation.spring(response: 0.37, dampingFraction: 0.76, blendDuration: 0.08)
+    static let livelyHover = Animation.spring(response: 0.25, dampingFraction: 0.7, blendDuration: 0.06)
+    static let livelyContentIn = Animation.spring(response: 0.23, dampingFraction: 1).delay(0.02)
+    static let livelyContentOut = Animation.spring(response: 0.13, dampingFraction: 1)
+    static let livelyResize = Animation.spring(response: 0.26, dampingFraction: 0.95, blendDuration: 0.06)
     static let naturalResize = Animation.spring(response: 0.28, dampingFraction: 0.95, blendDuration: 0.08)
 
     static func morph(from old: IslandPresentation, to new: IslandPresentation, style: MotionStyle) -> Animation {
