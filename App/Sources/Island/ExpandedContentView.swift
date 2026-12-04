@@ -353,7 +353,7 @@ enum PanelFactory {
         case .nook: NookPanelView(environment: environment, model: model)
         case .shelf: ShelfPanelView(shelf: environment.shelf)
         case .clipboard: ClipboardPanelView(history: environment.clipboard, downloader: environment.linkDownloader)
-        case .focus: FocusPanelView(timer: environment.focusTimer)
+        case .focus: FocusPanelView(timer: environment.focusTimer, haptics: { environment.preferences.hapticsEnabled })
         case .notes: NotesPanelView(notes: environment.notes, launcher: environment.launcher)
         case .mirror: MirrorPanelView(mirror: environment.mirror)
         case .mixer: MixerPanelView(mixer: environment.audioMixer, settings: { environment.openSettings() })

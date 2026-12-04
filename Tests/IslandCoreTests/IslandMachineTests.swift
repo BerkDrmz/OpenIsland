@@ -631,8 +631,9 @@ struct IslandLayoutTests {
         let empty = body(.focus, ExpandedContent())
         let full = body(.focus, ExpandedContent(upcomingEvents: 20, reminders: 20))
         #expect(empty == full, "Takvim kaldırıldı: etkinlik ve anımsatıcı sayısı zamanlayıcının boyutunu değiştirmez")
-        let controls = 3 * IslandLayoutEngine.Focus.durationRowHeight + 2 * IslandLayoutEngine.Focus.durationRowSpacing
-        #expect(controls <= IslandLayoutEngine.Focus.ringSize, "Üç süre ayarı halka yüksekliğine sığar")
+        let f = IslandLayoutEngine.Focus.self
+        #expect(f.ringSize <= f.height && 3 * f.wheelRowHeight <= f.height, "Düğme halkası ve çarkın üç satırı gövdeye sığar")
+        #expect(f.wheelWidth + 2 * f.buttonSpacing + 2 * f.ringSize <= f.width, "Çark ve iki düğme yan yana sığar")
     }
 
     @Test func canvasIsIndependentOfContentAndHoldsLargestBodies() {

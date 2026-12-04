@@ -348,17 +348,21 @@ private final class CountingSymbolDescriptionImage: NSImage {
         let focus = FocusPanelView(timer: env.focusTimer)
         focus.frame = content.bounds
         content.addSubview(focus)
+        focus.didShow()
         focus.layoutSubtreeIfNeeded()
+        defer { focus.didHide() }
         func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
         func handles(_ view: NSView, _ point: CGPoint? = nil) -> Bool? {
             let p = view.convert(point ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
             guard let hit = content.hitTest(p) else { return nil }
             return IslandCoordinator.handlesClicks(hit, within: content)
         }
-        let countdown = all(focus).compactMap { $0 as? TextLabel }.first
-        let button = all(focus).first { $0 is IconButtonView }
-        check(countdown.flatMap { handles($0) } == false, "double-click on the Pomodoro countdown is treated as a control click")
-        check(button.flatMap { handles($0) } == true, "double-click on the Pomodoro play button would also hide the wing")
+        let label = all(focus).compactMap { $0 as? TextLabel }.first { !$0.isHidden }
+        let button = all(focus).first { $0 is PlainButton && !$0.isHidden }
+        let wheel = all(focus).first { $0 is FocusMinuteWheel && !$0.isHidden }
+        check(label.flatMap { handles($0) } == false, "double-click on the focus panel text is treated as a control click")
+        check(button.flatMap { handles($0) } == true, "double-click on the focus start button would also hide the wing")
+        check(wheel.flatMap { handles($0) } == true, "double-click on the minute wheel would also hide the wing")
         check(handles(focus, CGPoint(x: 2, y: 2)) == false, "double-click on empty island space is treated as a control click")
     }
 

@@ -232,12 +232,17 @@ public enum IslandLayoutEngine {
         public static let maximumBodyWidth: CGFloat = 552
     }
 
+    /// Odak sekmesi (4 Aralık 2026): solda dakika çarkı ya da geri sayım, sağda yuvarlak düğmeler (iPhone Saat
+    /// uygulamasındaki zamanlayıcı gibi).
     public enum Focus {
-        public static let timerWidth: CGFloat = 158
-        public static let ringSize: CGFloat = 88
-        public static let durationWidth: CGFloat = 158
-        public static let durationRowHeight: CGFloat = 24
-        public static let durationRowSpacing: CGFloat = 8
+        /// Gövde, eski düzenle (halka + süre sütunu: 158 + 24,5 + 158 × 88) birebir aynı: açık ada boyutu değişmez.
+        public static let width: CGFloat = 340.5
+        public static let height: CGFloat = 88
+        public static let wheelWidth: CGFloat = 58
+        public static let wheelRowHeight: CGFloat = 24
+        public static let buttonSize: CGFloat = 56
+        public static let ringSize: CGFloat = 64
+        public static let buttonSpacing: CGFloat = 12
     }
 
     public enum System {
@@ -291,9 +296,7 @@ public enum IslandLayoutEngine {
                           height: Shelf.tileSize.height + Shelf.actionBarSpacing + Shelf.actionBarHeight)
 
         case .focus:
-            let durationHeight = 3 * Focus.durationRowHeight + 2 * Focus.durationRowSpacing
-            return CGSize(width: Focus.timerWidth + columnDividerSpan + Focus.durationWidth,
-                          height: max(Focus.ringSize, durationHeight))
+            return CGSize(width: Focus.width, height: Focus.height)
 
         case .mirror:
             return CGSize(width: Mirror.previewSize + Mirror.spacing + Mirror.captionWidth, height: Mirror.previewSize)

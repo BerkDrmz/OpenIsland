@@ -57,7 +57,7 @@ struct CompactActivityView: View {
                 .accessibilityHidden(true)
         case .timer:
             let timer = environment.focusTimer
-            TimeProgressView(style: .ring(lineWidth: 2.5), timing: timer.progressTiming, tint: NSColor(timer.phase.tint))
+            TimeProgressView(style: .ring(lineWidth: 2.5), timing: timer.progressTiming, tint: NSColor(FocusTimer.tint))
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
         case .shelf:
@@ -105,9 +105,9 @@ struct CountdownLabel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
                 .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(timer.phase.tint)
+                .foregroundStyle(FocusTimer.tint)
                 .contentTransition(.numericText(countsDown: true))
-                .accessibilityLabel("\(timer.phase.title), kalan \(remaining.clockString)")
+                .accessibilityLabel("\(FocusTimer.title), kalan \(remaining.clockString)")
         }
     }
 }

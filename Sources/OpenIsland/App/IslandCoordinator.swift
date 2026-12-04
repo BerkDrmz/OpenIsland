@@ -303,7 +303,7 @@ final class IslandCoordinator {
             guard env.preferences.meetingReminders else { return }
             self?.broadcast(.noticeRequested(.meeting(title: title, minutes: minutes)))
         }
-        env.focusTimer.onPhaseFinished = { [weak self] title in
+        env.focusTimer.onFinished = { [weak self] title in
             self?.broadcast(.noticeRequested(.timerFinished(title: title)))
         }
         env.colorPicker.onPicked = { [weak self] hex in

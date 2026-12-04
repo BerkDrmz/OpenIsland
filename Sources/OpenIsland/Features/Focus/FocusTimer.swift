@@ -1,35 +1,18 @@
 import IslandCore
 import SwiftUI
 
-/// Pomodoro zamanlayıcı. Bitiş anı `Date` olarak tutulur; uyanmada ve sistem saati
+/// Odak zamanlayıcısı (tek süre, mola yok). Bitiş anı `Date` olarak tutulur; uyanmada ve sistem saati
 /// değiştiğinde bitiş görevi aynı tarihe yeniden hizalanır. Arka planda yalnızca bitiş anına kadar uyuyan tek bir görev vardır; halka Core
 /// Animation ile akar, geri sayım metni yalnızca görünürken ve saniye sınırlarında güncellenir.
 ///
-/// Oturum (faz, çalışıyor/duraklatıldı, tamamlanan odak sayısı) yalnızca durum değiştiğinde saklanır ve uygulama
-/// yeniden açılınca sürdürülür (`FocusSessionRestore`). Önceden yalnızca süre ayarları saklanıyordu; duraklatılmış
-/// oturum yeniden açılışta tam süreye dönüyordu.
+/// Oturum (çalışıyor/duraklatıldı) yalnızca durum değiştiğinde saklanır ve uygulama yeniden açılınca sürdürülür
+/// (`FocusSessionRestore`). 4 Aralık 2026: kısa/uzun mola fazları kaldırıldı; süre dolunca zamanlayıcı başa döner.
 @MainActor
 @Observable
 final class FocusTimer {
-    enum Phase: String, CaseIterable {
-        case focus, shortBreak, longBreak
-
-        var title: String {
-            switch self {
-            case .focus: "Odak"
-            case .shortBreak: "Kısa mola"
-            case .longBreak: "Uzun mola"
-            }
-        }
-
-        var tint: Color {
-            switch self {
-            case .focus: .orange
-            case .shortBreak: .green
-            case .longBreak: .teal
-            }
-        }
-    }
+    static let title = "Odak"
+    static let tint: Color = .orange
+    static let minuteRange: ClosedRange<Int> = 1...180
 
     enum RunState: Equatable {
         case idle
@@ -37,14 +20,8 @@ final class FocusTimer {
         case paused(remaining: TimeInterval)
     }
 
-    private(set) var phase: Phase = .focus
     private(set) var runState: RunState = .idle
-    private(set) var completedFocusSessions = 0
-
-    private(set) var focusMinutes: Double
-    private(set) var shortBreakMinutes: Double
-    private(set) var longBreakMinutes: Double
-    var sessionsBeforeLongBreak = 4
+    private(set) var minutes: Double
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored var onRunningChange: ((Bool) -> Void)?
@@ -54,62 +31,47 @@ final class FocusTimer {
         didSet { if isWingHidden != oldValue { onWingHiddenChange?() } }
     }
     @ObservationIgnored var onWingHiddenChange: (() -> Void)?
-    /// Faz bittiğinde adada gösterilecek başlık.
-    @ObservationIgnored var onPhaseFinished: ((String) -> Void)?
+    /// Süre dolduğunda adada gösterilecek başlık.
+    @ObservationIgnored var onFinished: ((String) -> Void)?
     @ObservationIgnored private var completionTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        func load(_ phase: Phase, fallback: Double) -> Double {
-            guard let value = defaults.object(forKey: Self.durationKey(phase)) as? Double,
-                  value.isFinite else { return fallback }
-            return min(max(value.rounded(), 1), 180)
+        if let value = defaults.object(forKey: Self.minutesKey) as? Double, value.isFinite {
+            minutes = Double(Self.clamp(Int(value.rounded())))
+        } else {
+            minutes = 25
         }
-        focusMinutes = load(.focus, fallback: 25)
-        shortBreakMinutes = load(.shortBreak, fallback: 5)
-        longBreakMinutes = load(.longBreak, fallback: 15)
+        // Eski sürümün mola ayarları ve oturum sayacı artık kullanılmıyor.
+        for key in ["focusTimer.shortBreakMinutes", "focusTimer.longBreakMinutes", SessionKey.completed] {
+            defaults.removeObject(forKey: key)
+        }
         restoreSession()
     }
 
-    func minutes(for phase: Phase) -> Double {
-        switch phase {
-        case .focus: focusMinutes
-        case .shortBreak: shortBreakMinutes
-        case .longBreak: longBreakMinutes
-        }
-    }
+    static func clamp(_ minutes: Int) -> Int { min(max(minutes, minuteRange.lowerBound), minuteRange.upperBound) }
 
-    /// Çalışan oturum değişmez; duraklatılmış mevcut fazın süresi değiştirilirse yeni süreyle sıfırlanır.
-    func setMinutes(_ minutes: Double, for phase: Phase) {
+    /// Çalışan oturum değişmez; duraklatılmış oturumun süresi değiştirilirse yeni süreyle sıfırlanır.
+    func setMinutes(_ minutes: Double) {
         guard !isRunning, minutes.isFinite else { return }
-        let value = min(max(minutes.rounded(), 1), 180)
-        guard self.minutes(for: phase) != value else { return }
-        switch phase {
-        case .focus: focusMinutes = value
-        case .shortBreak: shortBreakMinutes = value
-        case .longBreak: longBreakMinutes = value
-        }
-        defaults.set(value, forKey: Self.durationKey(phase))
-        if self.phase == phase { reset() }
+        let value = Double(Self.clamp(Int(minutes.rounded())))
+        guard self.minutes != value else { return }
+        self.minutes = value
+        defaults.set(value, forKey: Self.minutesKey)
+        reset()
     }
 
-    private static func durationKey(_ phase: Phase) -> String { "focusTimer.\(phase.rawValue)Minutes" }
+    private static let minutesKey = "focusTimer.focusMinutes"
 
     var isRunning: Bool {
         if case .running = runState { true } else { false }
     }
 
-    var phaseDuration: TimeInterval {
-        switch phase {
-        case .focus: focusMinutes * 60
-        case .shortBreak: shortBreakMinutes * 60
-        case .longBreak: longBreakMinutes * 60
-        }
-    }
+    var duration: TimeInterval { minutes * 60 }
 
     func remaining(at date: Date) -> TimeInterval {
         switch runState {
-        case .idle: phaseDuration
+        case .idle: duration
         case .running(let end): max(end.timeIntervalSince(date), 0)
         case .paused(let remaining): remaining
         }
@@ -117,7 +79,7 @@ final class FocusTimer {
 
     /// Halka için sabit parametreler: çalışırken yalnızca durum değişiminde yeni animasyon kurulur.
     var progressTiming: TimeProgressView.Timing {
-        let duration = phaseDuration
+        let duration = duration
         switch runState {
         case .running(let end) where duration > 0:
             return .init(progress: 1, reference: end, rate: 1 / duration, isRunning: true)
@@ -129,8 +91,8 @@ final class FocusTimer {
     }
 
     func progress(at date: Date) -> Double {
-        guard phaseDuration > 0 else { return 0 }
-        return 1 - remaining(at: date) / phaseDuration
+        guard duration > 0 else { return 0 }
+        return 1 - remaining(at: date) / duration
     }
 
     // MARK: - Kontroller
@@ -154,11 +116,6 @@ final class FocusTimer {
         setRunState(.idle)
     }
 
-    func skip() {
-        completionTask?.cancel()
-        advancePhase(countSession: false)
-    }
-
     // MARK: - Private
 
     private func setRunState(_ state: RunState) {
@@ -174,6 +131,7 @@ final class FocusTimer {
     // MARK: - Oturumun saklanması
 
     private enum SessionKey {
+        /// Eski sürümden: odak dışı bir fazda (mola) kalmış oturum sürdürülmez.
         static let phase = "focusTimer.session.phase"
         static let state = "focusTimer.session.state"
         static let end = "focusTimer.session.end"
@@ -181,10 +139,9 @@ final class FocusTimer {
         static let completed = "focusTimer.session.completed"
     }
 
-    /// Her durum değişiminde (başlat, duraklat, sıfırla, atla, faz bitti) çağrılır; saniye başına yazma yok.
+    /// Her durum değişiminde (başlat, duraklat, sıfırla, süre doldu) çağrılır; saniye başına yazma yok.
     private func persistSession() {
-        defaults.set(phase.rawValue, forKey: SessionKey.phase)
-        defaults.set(completedFocusSessions, forKey: SessionKey.completed)
+        defaults.removeObject(forKey: SessionKey.phase)
         switch runState {
         case .idle:
             defaults.set("idle", forKey: SessionKey.state)
@@ -204,13 +161,16 @@ final class FocusTimer {
     /// Açılışta bir kez. Geri çağrılar henüz bağlanmadığından durum doğrudan yazılır; koordinatör yeni adaları
     /// `isRunning` ile eşitler.
     private func restoreSession() {
-        phase = defaults.string(forKey: SessionKey.phase).flatMap(Phase.init(rawValue:)) ?? .focus
-        completedFocusSessions = max(defaults.integer(forKey: SessionKey.completed), 0)
+        if let phase = defaults.string(forKey: SessionKey.phase), phase != "focus" {
+            runState = .idle
+            persistSession()
+            return
+        }
         let end = (defaults.object(forKey: SessionKey.end) as? Double).map(Date.init(timeIntervalSince1970:))
         let restored = FocusSessionRestore.resolve(
             state: defaults.string(forKey: SessionKey.state), end: end,
             remaining: defaults.object(forKey: SessionKey.remaining) as? Double,
-            phaseDuration: phaseDuration, now: Date()
+            phaseDuration: duration, now: Date()
         )
         switch restored {
         case .idle:
@@ -221,7 +181,8 @@ final class FocusTimer {
         case .paused(let remaining):
             runState = .paused(remaining: remaining)
         case .finishedWhileClosed:
-            advancePhase(countSession: true)
+            runState = .idle
+            persistSession()
         }
     }
 
@@ -250,23 +211,9 @@ final class FocusTimer {
     }
 
     private func complete() {
-        let finished = phase
-        advancePhase(countSession: true)
-        NSSound(named: "Glass")?.play()
-        onPhaseFinished?(finished == .focus ? "Odak tamamlandı · \(phase.title) zamanı" : "Mola bitti")
-        Notifier.post(
-            title: finished == .focus ? "Odak oturumu tamamlandı" : "Mola bitti",
-            body: finished == .focus ? "\(phase.title) zamanı." : "Yeni bir odak oturumuna hazır mısın?"
-        )
-    }
-
-    private func advancePhase(countSession: Bool) {
-        if phase == .focus {
-            if countSession { completedFocusSessions += 1 }
-            phase = completedFocusSessions > 0 && completedFocusSessions % sessionsBeforeLongBreak == 0 ? .longBreak : .shortBreak
-        } else {
-            phase = .focus
-        }
         setRunState(.idle)
+        NSSound(named: "Glass")?.play()
+        onFinished?("Odak tamamlandı")
+        Notifier.post(title: "Odak oturumu tamamlandı", body: "\(Int(minutes)) dakikalık süre doldu.")
     }
 }

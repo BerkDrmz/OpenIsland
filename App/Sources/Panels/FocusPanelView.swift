@@ -1,46 +1,42 @@
 import AppKit
 import IslandCore
 
-/// Odak zamanlayıcısı ve kalıcı odak/mola süreleri (SwiftUI `FocusPanel`).
+/// Odak zamanlayıcısı (4 Aralık 2026 yeniden tasarım, iPhone Saat uygulamasındaki zamanlayıcı gibi): dururken solda
+/// dakika çarkı, sağda "Başlat"; çalışırken solda büyük geri sayım ve bitiş saati, sağda "İptal" ile "Duraklat" (düğmenin
+/// çevresindeki halka geçen süreyi gösterir, Core Animation ile akar). Kısa/uzun mola yok.
 @MainActor
 final class FocusPanelView: FlippedView, IslandPanel {
     private let timer: FocusTimer
-    private let ring = TimeProgressLayerView(style: .ring(lineWidth: 5))
-    private let countdown = TextLabel("", font: Fonts.numericLarge, alignment: .center)
-    private let phaseLabel = TextLabel("", font: Fonts.caption2, color: Palette.secondary, alignment: .center)
-    private let playPause: IconButtonView
-    private let reset: IconButtonView
-    private let skip: IconButtonView
-    private let sessions = TextLabel("", font: Fonts.numericSmall, color: Palette.tertiary, alignment: .center)
-    private let separator = SeparatorView()
-    private var rows: [DurationRowView] = []
-    private let durations = FlippedView()
+    private let wheel: FocusMinuteWheel
+    private let unit = TextLabel("dk odak", font: NSFont.systemFont(ofSize: 13, weight: .medium), color: Palette.secondary)
+    private let countdown = TextLabel("", font: NSFont.monospacedDigitSystemFont(ofSize: 36, weight: .light))
+    private let detail = TextLabel("", font: Fonts.caption, color: Palette.secondary)
+    private let ring = TimeProgressLayerView(style: .ring(lineWidth: 2.5))
+    private let main = CircleTextButton()
+    private let cancel = CircleTextButton()
+    private var wasIdle: Bool?
     private lazy var ticker = SecondTicker { [weak self] in self?.updateCountdown() }
     private lazy var observer = Observer(track: { [timer] in
-        _ = timer.runState; _ = timer.phase; _ = timer.completedFocusSessions
-        for phase in FocusTimer.Phase.allCases { _ = timer.minutes(for: phase) }
+        _ = timer.runState; _ = timer.minutes
     }, apply: { [weak self] in self?.update() })
 
-    init(timer: FocusTimer) {
+    init(timer: FocusTimer, haptics: @escaping () -> Bool = { false }) {
         self.timer = timer
-        playPause = IconButtonView(symbol: "play.fill", label: "Başlat", size: 15, isProminent: true) {
-            // Başlatmadan önce dakika alanında henüz uygulanmamış yazımı tamamla.
-            NSApp.keyWindow?.makeFirstResponder(nil)
-            timer.toggle()
-        }
-        reset = IconButtonView(symbol: "arrow.counterclockwise", label: "Sıfırla", size: 10) { timer.reset() }
-        skip = IconButtonView(symbol: "forward.end.fill", label: "Sonraki faza geç", size: 10) { timer.skip() }
+        wheel = FocusMinuteWheel(value: Int(timer.minutes), range: FocusTimer.minuteRange,
+                                 rowHeight: IslandLayoutEngine.Focus.wheelRowHeight)
         super.init(frame: .zero)
-        sessions.minimumScaleFactor = 0.8
-        countdown.minimumScaleFactor = 0.65
-        for phase in FocusTimer.Phase.allCases {
-            let row = DurationRowView(phase: phase, timer: timer)
-            rows.append(row)
-            durations.addSubview(row)
+        wantsLayer = true
+        wheel.onCommit = { [timer] in timer.setMinutes(Double($0)) }
+        wheel.onTick = {
+            guard haptics() else { return }
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        // Sayaç ve faz etiketi halkanın üstünde kardeş görünümlerdir (halka görünümü çevrik değil; yerleşim panelin
-        // çevrik koordinatlarında yapılır). AX sırası SwiftUI ZStack ile aynı: halka içeriği önce.
-        [ring, countdown, phaseLabel, playPause, reset, skip, sessions, separator, durations].forEach(addSubview)
+        main.action = { [timer] in timer.toggle() }
+        cancel.action = { [timer] in timer.reset() }
+        cancel.configure(title: "İptal", tint: nil)
+        countdown.minimumScaleFactor = 0.7
+        unit.setAccessibilityElement(false)
+        [wheel, unit, countdown, detail, ring, cancel, main].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -49,195 +45,128 @@ final class FocusPanelView: FlippedView, IslandPanel {
     func didShow() { observer.start() }
     func didHide() { observer.stop(); ticker.stop() }
 
-    /// SwiftUI AX sırası geometriktir: dikeyde örtüşen öğeler aynı satır sayılır, satır içinde soldan sağa. Halka
-    /// içeriği (ZStack) önce gelir; denetim sütunu ile süre satırları satır satır iç içe geçer.
-    override func accessibilityChildren() -> [Any]? {
-        let durationsOrder = rows.map(\.accessibilityElements)
-        var result: [Any] = [countdown, phaseLabel, playPause]
-        result += durationsOrder[0]
-        result += [reset, skip]
-        result += durationsOrder[1]
-        result.append(sessions)
-        result += durationsOrder[2]
-        // Denetimlerin gerçek AX öğesi hücreleridir (NSTextField/NSStepper): görmezden gelinmeyen torun alınır.
-        return result.filter { ($0 as? NSView)?.isHidden != true }.compactMap { NSAccessibility.unignoredDescendant(of: $0) }
-    }
-
     private func update() {
-        ring.configure(timing: timer.progressTiming, tint: NSColor(timer.phase.tint), track: .white.withAlphaComponent(0.18))
-        phaseLabel.set(timer.phase.title)
-        playPause.setSymbol(timer.isRunning ? "pause.fill" : "play.fill", label: timer.isRunning ? "Duraklat" : "Başlat")
-        sessions.set("\(timer.completedFocusSessions) oturum")
+        let idle = timer.runState == .idle
+        if let wasIdle, wasIdle != idle, window != nil {
+            // Çark ile geri sayım arasında kısa bir geçiş (tek seferlik katman geçişi).
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            layer?.add(fade, forKey: "focusState")
+        }
+        wasIdle = idle
+        wheel.set(value: Int(timer.minutes))
+        for view in [wheel, unit] as [NSView] { view.isHidden = !idle }
+        for view in [countdown, detail, ring, cancel] as [NSView] { view.isHidden = idle }
+        switch timer.runState {
+        case .idle: main.configure(title: "Başlat", tint: .systemGreen)
+        case .running(let end):
+            main.configure(title: "Duraklat", tint: .systemOrange)
+            detail.set("Bitiş \(Self.clock.string(from: end))")
+        case .paused: main.configure(title: "Sürdür", tint: .systemGreen); detail.set("Duraklatıldı")
+        }
+        ring.configure(timing: timer.progressTiming, tint: NSColor(FocusTimer.tint), track: .white.withAlphaComponent(0.14))
         let anchor: Date = if case .running(let end) = timer.runState { end } else { .now }
         ticker.set(running: timer.isRunning, anchor: anchor)
         updateCountdown()
-        let running = timer.isRunning
-        // SwiftUI `.help` sütundaki her öğeye hem araç ipucu hem AX yardımı olarak uygulanır.
-        let help = running ? "Süreyi değiştirmek için zamanlayıcıyı duraklat." : "Odak ve mola süreleri: 1–180 dakika."
-        durations.toolTip = help
-        rows.forEach { $0.update(enabled: !running, help: help) }
         needsLayout = true
     }
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "tr_TR")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
 
     private func updateCountdown() {
         let remaining = timer.remaining(at: .now).rounded(.up)
         let text = remaining.clockString
-        // Karakter sayısı değişince (ör. 1:00:00 → 59:59) küçülme ve satır yüksekliği değişebilir.
         if text.count != countdown.stringValue.count { needsLayout = true }
         countdown.set(text)
-        countdown.textColor = NSColor(timer.phase.tint)
-        countdown.setAccessibilityLabel("\(timer.phase.title), kalan \(remaining.clockString)")
+        countdown.setAccessibilityLabel("\(FocusTimer.title), kalan \(text)")
     }
 
     override func layout() {
         super.layout()
         let f = IslandLayoutEngine.Focus.self
-        let ring = f.ringSize
-        let gap = IslandLayoutEngine.columnGap
-        // Zamanlayıcı sütunu: halka + denetimler (aralarında 12 pt), sütun genişliğinde ortalı.
-        let big = IconButtonView.diameter(for: 15), small = IconButtonView.diameter(for: 10)
-        let controlsWidth = max(big, 2 * small + Spacing.xxs, sessions.naturalWidth)
-        let groupWidth = ring + Spacing.m + controlsWidth
-        let x0 = (f.timerWidth - groupWidth) / 2
-        let ringFrame = CGRect(x: x0, y: (bounds.height - ring) / 2, width: ring, height: ring)
-        self.ring.frame = ringFrame
-        let ch = countdown.fittedLineHeight(forWidth: ring - 16), ph = phaseLabel.lineHeight
-        let ty = ringFrame.minY + (ring - ch - ph) / 2
-        countdown.frame = CGRect(x: ringFrame.minX + 8, y: ty, width: ring - 16, height: ch)
-        phaseLabel.frame = CGRect(x: ringFrame.minX, y: ty + ch, width: ring, height: ph)
-        let cx = x0 + ring + Spacing.m
-        let colHeight = big + Spacing.s + small + Spacing.s + sessions.lineHeight
-        var y = (bounds.height - colHeight) / 2
-        playPause.setLayoutFrame(CGRect(x: cx + (controlsWidth - big) / 2, y: y, width: big, height: big))
-        y += big + Spacing.s
-        let pairX = cx + (controlsWidth - 2 * small - Spacing.xxs) / 2
-        reset.setLayoutFrame(CGRect(x: pairX, y: y, width: small, height: small))
-        skip.setLayoutFrame(CGRect(x: pairX + small + Spacing.xxs, y: y, width: small, height: small))
-        y += small + Spacing.s
-        sessions.frame = CGRect(x: cx, y: y, width: controlsWidth, height: sessions.lineHeight)
-        separator.frame = pixelRect(CGRect(x: f.timerWidth + gap, y: 0, width: 0.5, height: bounds.height))
-        let dx = f.timerWidth + gap + 0.5 + gap
-        let total = CGFloat(rows.count) * f.durationRowHeight + CGFloat(rows.count - 1) * f.durationRowSpacing
-        durations.frame = CGRect(x: dx, y: (bounds.height - total) / 2, width: f.durationWidth, height: total)
-        for (i, row) in rows.enumerated() {
-            row.frame = CGRect(x: 0, y: CGFloat(i) * (f.durationRowHeight + f.durationRowSpacing), width: f.durationWidth, height: f.durationRowHeight)
+        let h = bounds.height
+        let idle = timer.runState == .idle
+        // Sol grup (çark ya da geri sayım) ile düğmeler panelde ortalanır; ada başlık yüzünden içerikten geniş açılabilir.
+        let gap: CGFloat = 36
+        let buttons = idle ? f.ringSize : 2 * f.ringSize + f.buttonSpacing
+        let maxText = max(bounds.width - buttons - gap, 0)
+        let leftWidth: CGFloat
+        if idle {
+            leftWidth = f.wheelWidth + Spacing.s + unit.naturalWidth
+        } else {
+            let natural = max(countdown.naturalWidth, detail.naturalWidth)
+            leftWidth = min(natural, maxText)
         }
+        let x0 = max((bounds.width - leftWidth - gap - buttons) / 2, 0)
+        let ringFrame = CGRect(x: x0 + leftWidth + gap + buttons - f.ringSize, y: (h - f.ringSize) / 2,
+                               width: f.ringSize, height: f.ringSize)
+        let inset = (f.ringSize - f.buttonSize) / 2
+        ring.frame = pixelRect(ringFrame)
+        main.frame = pixelRect(ringFrame.insetBy(dx: inset, dy: inset))
+        let cancelSlot = ringFrame.offsetBy(dx: -(f.ringSize + f.buttonSpacing), dy: 0)
+        cancel.frame = pixelRect(cancelSlot.insetBy(dx: inset, dy: inset))
+        wheel.frame = pixelRect(CGRect(x: x0, y: 0, width: f.wheelWidth, height: h))
+        unit.frame = CGRect(x: x0 + f.wheelWidth + Spacing.s, y: (h - unit.lineHeight) / 2,
+                            width: unit.naturalWidth, height: unit.lineHeight)
+        let ch = countdown.fittedLineHeight(forWidth: leftWidth), dh = detail.lineHeight
+        let top = (h - ch - dh) / 2
+        countdown.frame = CGRect(x: x0, y: top, width: leftWidth, height: ch)
+        detail.frame = CGRect(x: x0, y: top + ch, width: leftWidth, height: dh)
     }
 }
 
-/// Süre satırı: başlık, dakika alanı (28 × 14, dolgu kutusunda), "dk" ve mini adımlayıcı.
+/// iPhone Saat uygulamasının yuvarlak düğmesi: renkli yarı saydam daire, aynı renkte yazı (renksiz: gri daire, beyaz yazı).
 @MainActor
-private final class DurationRowView: FlippedView, NSTextFieldDelegate {
-    private let phase: FocusTimer.Phase
-    private let timer: FocusTimer
-    private let title: TextLabel
-    private let fieldBackground = RoundedView(radius: 5, fill: Palette.fillHover)
-    private let field = BoxedDurationField()
-    private let unit = TextLabel("dk", font: Fonts.caption2, color: Palette.secondary)
-    private let stepper = AlignedStepper()
+private final class CircleTextButton: PlainButton {
+    private let circle = RoundedView(radius: 0, fill: .clear)
+    private let label = TextLabel("", font: NSFont.systemFont(ofSize: 12, weight: .semibold), alignment: .center)
+    private var tint: NSColor?
+    private var hoverArea: NSTrackingArea?
+    private var isHovering = false { didSet { if isHovering != oldValue { applyFill() } } }
 
-    init(phase: FocusTimer.Phase, timer: FocusTimer) {
-        self.phase = phase
-        self.timer = timer
-        title = TextLabel(phase.title, font: Fonts.caption)
-        super.init(frame: .zero)
-        fieldBackground.layer?.cornerCurve = .circular
-        field.isBordered = false
-        field.isBezeled = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        field.textColor = .white
-        field.alignment = .right
-        field.lineBreakMode = .byClipping
-        field.usesSingleLineMode = true
-        field.delegate = self
-        field.setAccessibilityLabel("\(phase.title) süresi, dakika")
-        stepper.controlSize = .mini
-        stepper.minValue = 1
-        stepper.maxValue = 180
-        stepper.increment = 1
-        stepper.target = self
-        stepper.action = #selector(stepped(_:))
-        // SwiftUI `Stepper(başlık)` + `.accessibilityLabel`: AX etiketi ikisinin birleşimidir.
-        stepper.setAccessibilityLabel("\(phase.title), \(phase.title) süresini ayarla")
-        fieldBackground.addSubview(field)
-        [title, fieldBackground, unit, stepper].forEach(addSubview)
+    init() {
+        super.init()
+        label.setAccessibilityElement(false)
+        addSubview(circle)
+        addSubview(label)
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    private var minutes: Int { Int(timer.minutes(for: phase)) }
-
-    var accessibilityElements: [NSView] { [title, field, unit, stepper] }
-
-    func update(enabled: Bool, help: String) {
-        for element in [title, field, unit, stepper] as [NSView] { element.setAccessibilityHelp(help) }
-        field.isEnabled = enabled
-        stepper.isEnabled = enabled
-        if !enabled, field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
-        if field.currentEditor() == nil { field.stringValue = String(minutes) }
-        stepper.integerValue = minutes
-        alphaValue = 1
-        title.textColor = enabled ? Palette.primary : Palette.primary.withAlphaComponent(0.5)
+    func configure(title: String, tint: NSColor?) {
+        label.set(title)
+        label.textColor = tint ?? Palette.primary
+        self.tint = tint
+        setAccessibilityLabel(title)
+        applyFill()
     }
 
-    @objc private func stepped(_ sender: NSStepper) {
-        timer.setMinutes(Double(sender.integerValue), for: phase)
+    private func applyFill() {
+        let base = tint ?? .white
+        circle.fill = base.withAlphaComponent((tint == nil ? 0.16 : 0.22) + (isHovering ? 0.08 : 0))
     }
 
-    func controlTextDidChange(_ notification: Notification) {
-        let digits = String(field.stringValue.filter { $0 >= "0" && $0 <= "9" }.prefix(3))
-        if digits != field.stringValue {
-            field.stringValue = digits
-            field.currentEditor()?.string = digits
-        }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) { commit() }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            commit()
-            field.window?.makeFirstResponder(nil)
-            return true
-        }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            field.stringValue = String(minutes)
-            textView.string = field.stringValue
-            field.window?.makeFirstResponder(nil)
-            return true
-        }
-        return false
-    }
-
-    private func commit() {
-        if field.isEnabled, let value = Int(field.stringValue) {
-            timer.setMinutes(Double(min(max(value, 1), 180)), for: phase)
-        }
-        field.stringValue = String(minutes)
-        field.currentEditor()?.string = field.stringValue
-    }
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func layout() {
         super.layout()
-        // SwiftUI HStack(spacing: 4) ölçüleri (çalışma anında ölçülmüştür): metin genişlikleri piksele yukarı
-        // yuvarlanır, adımlayıcı hizalama dikdörtgeniyle (mini: 9 × 13) yerleşir; görünüm çerçevesi bunun dışına taşar.
-        let h = bounds.height
-        let size = stepper.intrinsicContentSize, insets = stepper.alignmentRectInsets
-        let align = CGRect(x: bounds.width - size.width, y: (h - size.height) / 2, width: size.width, height: size.height)
-        stepper.frame = CGRect(x: align.minX - insets.left, y: align.minY - insets.top,
-                               width: size.width + insets.left + insets.right, height: size.height + insets.top + insets.bottom)
-        let uw = pixelCeil(unit.exactWidth)
-        let ux = align.minX - 4 - uw
-        unit.frame = CGRect(x: ux, y: (h - unit.lineHeight) / 2, width: uw, height: unit.lineHeight)
-        let bw: CGFloat = 28 + 8, bh: CGFloat = 14 + 6
-        let bx = ux - 4 - bw
-        fieldBackground.frame = CGRect(x: bx, y: (h - bh) / 2, width: bw, height: bh)
-        field.frame = CGRect(x: 4, y: 3, width: 28, height: 14)
-        title.frame = CGRect(x: 0, y: (h - title.lineHeight) / 2, width: min(pixelCeil(title.exactWidth), max(bx - 10, 0)),
-                             height: title.lineHeight)
+        circle.frame = bounds
+        circle.layer?.cornerRadius = bounds.width / 2
+        circle.layer?.cornerCurve = .circular
+        label.frame = CGRect(x: 2, y: (bounds.height - label.lineHeight) / 2, width: bounds.width - 4, height: label.lineHeight)
     }
 }
 
@@ -384,41 +313,5 @@ private final class ReminderRowView: FlippedView {
         title.frame = open.bounds
         x += tw + 6
         if let overdue { overdue.frame = CGRect(x: x, y: (h - overdue.lineHeight) / 2, width: ow, height: overdue.lineHeight) }
-    }
-}
-
-/// `DurationTextField` (SwiftUI sürümünün `NSViewRepresentable` alanı) ile aynı davranış; tek fark AX çerçevesi:
-/// SwiftUI etiketi dolgulu kutuya uyguladığı için öğe kutunun çerçevesini (36 × 20) bildirir.
-@MainActor
-private final class BoxedDurationField: NSTextField {
-    override var needsPanelToBecomeKey: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        if isEnabled { window?.makeKey() }
-        super.mouseDown(with: event)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard isEnabled else { return false }
-        window?.makeKey()
-        selectText(nil)
-        return true
-    }
-
-    override func accessibilityFrame() -> NSRect {
-        guard let box = superview, let window else { return super.accessibilityFrame() }
-        return window.convertToScreen(box.convert(box.bounds, to: nil))
-    }
-}
-
-/// SwiftUI'nin barındırdığı `NSStepper` gibi AX çerçevesi hizalama dikdörtgenidir (mini: 9 × 13).
-private final class AlignedStepper: NSStepper {
-    override func accessibilityFrame() -> NSRect {
-        guard let window else { return super.accessibilityFrame() }
-        let i = alignmentRectInsets
-        let rect = CGRect(x: i.left, y: isFlipped ? i.top : i.bottom,
-                          width: bounds.width - i.left - i.right, height: bounds.height - i.top - i.bottom)
-        return window.convertToScreen(convert(rect, to: nil))
     }
 }

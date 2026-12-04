@@ -89,12 +89,12 @@ final class CompactContentView: FlippedView, IslandContentView {
             setAccessibilityLabel("\(t.primaryName ?? "Aktarım"), yüzde \(Int(t.fraction * 100))")
         case .timer:
             let timer = environment.focusTimer
-            (leading as? TimeProgressLayerView)?.configure(timing: timer.progressTiming, tint: NSColor(timer.phase.tint),
+            (leading as? TimeProgressLayerView)?.configure(timing: timer.progressTiming, tint: NSColor(FocusTimer.tint),
                                                            track: .white.withAlphaComponent(0.18))
             let remaining = timer.remaining(at: .now).rounded(.up)
             value.set(remaining.compactMinutesString)
-            value.textColor = NSColor(timer.phase.tint)
-            setAccessibilityLabel("\(timer.phase.title), kalan \(remaining.clockString)")
+            value.textColor = NSColor(FocusTimer.tint)
+            setAccessibilityLabel("\(FocusTimer.title), kalan \(remaining.clockString)")
             countdown?.set(running: timer.isRunning)
         case .shelf:
             let count = environment.shelf.items.count

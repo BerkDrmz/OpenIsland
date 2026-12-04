@@ -48,6 +48,12 @@ import IslandCore
             model.send(.selectTab(tab))
             try? await Task.sleep(for: .milliseconds(tab == .system ? 2500 : 1200))
             snap(window, out, "island-\(tab.rawValue)")
+            if tab == .focus {
+                env.focusTimer.start()
+                try? await Task.sleep(for: .milliseconds(1200))
+                snap(window, out, "island-focus-running")
+                env.focusTimer.reset()
+            }
         }
         model.send(.escapePressed)
         try? await Task.sleep(for: .milliseconds(800))

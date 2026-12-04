@@ -2,90 +2,87 @@ import AppKit
 import IslandCore
 import SwiftUI
 
-/// Odak zamanlayıcısı ve kalıcı odak/mola süreleri.
+/// Odak zamanlayıcısı: dururken dakika çarkı ve "Başlat", çalışırken geri sayım, "İptal" ve "Duraklat" (AppKit
+/// `FocusPanelView` ile aynı tasarım). Kısa/uzun mola yok.
 struct FocusPanel: View {
     let timer: FocusTimer
+    private typealias F = IslandLayoutEngine.Focus
 
     var body: some View {
-        HStack(spacing: IslandLayoutEngine.columnGap) {
-            timerColumn.frame(width: IslandLayoutEngine.Focus.timerWidth)
-            Rectangle().fill(IslandPalette.separator).frame(width: 0.5)
-            VStack(spacing: IslandLayoutEngine.Focus.durationRowSpacing) {
-                ForEach(FocusTimer.Phase.allCases, id: \.self) { phase in
-                    durationRow(phase)
+        let idle = timer.runState == .idle
+        HStack(spacing: F.buttonSpacing) {
+            if idle {
+                HStack(spacing: IslandSpacing.s) {
+                    MinuteWheel(timer: timer).frame(width: F.wheelWidth, height: F.height)
+                    Text("dk odak").font(.system(size: 13, weight: .medium)).foregroundStyle(IslandPalette.secondary)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    TimelineView(PausablePeriodicSchedule(anchor: anchor, interval: 1, isPaused: !timer.isRunning)) { context in
+                        Text(timer.remaining(at: context.date).rounded(.up).clockString)
+                            .font(.system(size: 36, weight: .light)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    Text(detail).font(IslandType.caption).foregroundStyle(IslandPalette.secondary)
                 }
             }
-            .frame(width: IslandLayoutEngine.Focus.durationWidth)
-            .disabled(timer.isRunning)
-            .help(timer.isRunning ? "Süreyi değiştirmek için zamanlayıcıyı duraklat." : "Odak ve mola süreleri: 1–180 dakika.")
-        }
-        .frame(height: IslandLayoutEngine.Focus.ringSize)
-    }
-
-    private var timerColumn: some View {
-        HStack(spacing: IslandSpacing.m) {
+            Spacer(minLength: 0)
+            if !idle {
+                CircleTextButton(title: "İptal", tint: nil, action: timer.reset)
+                    .frame(width: F.ringSize, height: F.ringSize)
+            }
             ZStack {
-                TimeProgressView(style: .ring(lineWidth: 5), timing: timer.progressTiming, tint: NSColor(timer.phase.tint))
-                VStack(spacing: 0) {
-                    CountdownLabel(timer: timer, font: IslandType.numericLarge)
-                        .frame(width: IslandLayoutEngine.Focus.ringSize - 16)
-                    Text(timer.phase.title)
-                        .font(IslandType.caption2)
-                        .foregroundStyle(IslandPalette.secondary)
-                        .lineLimit(1)
+                if !idle {
+                    TimeProgressView(style: .ring(lineWidth: 2.5), timing: timer.progressTiming, tint: NSColor(FocusTimer.tint),
+                                     track: .white.withAlphaComponent(0.14))
                 }
+                CircleTextButton(title: idle ? "Başlat" : timer.isRunning ? "Duraklat" : "Sürdür",
+                                 tint: timer.isRunning ? .orange : .green, action: timer.toggle)
+                    .frame(width: F.buttonSize, height: F.buttonSize)
             }
-            .frame(width: IslandLayoutEngine.Focus.ringSize, height: IslandLayoutEngine.Focus.ringSize)
-            .fixedSize()
-
-            VStack(spacing: IslandSpacing.s) {
-                IslandIconButton(systemName: timer.isRunning ? "pause.fill" : "play.fill",
-                                 label: timer.isRunning ? "Duraklat" : "Başlat",
-                                 size: 15, isProminent: true) {
-                    // Başlatmadan önce dakika alanında henüz uygulanmamış yazımı tamamla.
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    timer.toggle()
-                }
-                HStack(spacing: IslandSpacing.xxs) {
-                    IslandIconButton(systemName: "arrow.counterclockwise", label: "Sıfırla", size: 10, action: timer.reset)
-                    IslandIconButton(systemName: "forward.end.fill", label: "Sonraki faza geç", size: 10, action: timer.skip)
-                }
-                Text("\(timer.completedFocusSessions) oturum")
-                    .font(IslandType.numericSmall)
-                    .foregroundStyle(IslandPalette.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
+            .frame(width: F.ringSize, height: F.ringSize)
         }
+        .frame(width: F.width, height: F.height)
     }
 
-    private func durationRow(_ phase: FocusTimer.Phase) -> some View {
-        let minutes = Binding<Int>(
-            get: { Int(timer.minutes(for: phase)) },
-            set: { timer.setMinutes(Double($0), for: phase) }
-        )
-        return HStack(spacing: 4) {
-            Text(phase.title)
-                .font(IslandType.caption)
-                .lineLimit(1)
-            Spacer(minLength: 2)
-            FocusDurationField(value: minutes, label: "\(phase.title) süresi, dakika")
-                .frame(width: 28, height: 14)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 4)
-                .background(IslandPalette.fillHover, in: RoundedRectangle(cornerRadius: 5))
-                .accessibilityLabel("\(phase.title) süresi, dakika")
-            Text("dk")
-                .font(IslandType.caption2)
-                .foregroundStyle(IslandPalette.secondary)
-            Stepper(phase.title, value: minutes, in: 1...180)
-                .labelsHidden()
-                .controlSize(.mini)
-                .fixedSize()
-                .accessibilityLabel("\(phase.title) süresini ayarla")
-        }
-        .frame(height: IslandLayoutEngine.Focus.durationRowHeight)
+    private var anchor: Date { if case .running(let end) = timer.runState { end } else { .now } }
+
+    private var detail: String {
+        if case .running(let end) = timer.runState { return "Bitiş \(end.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))" }
+        return "Duraklatıldı"
     }
+}
+
+private struct CircleTextButton: View {
+    let title: String
+    let tint: Color?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint ?? .white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Circle().fill((tint ?? .white).opacity(tint == nil ? 0.16 : 0.22)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Paylaşılan AppKit dakika çarkı (`FocusMinuteWheel`).
+private struct MinuteWheel: NSViewRepresentable {
+    let timer: FocusTimer
+
+    func makeNSView(context: Context) -> FocusMinuteWheel {
+        let wheel = FocusMinuteWheel(value: Int(timer.minutes), range: FocusTimer.minuteRange,
+                                     rowHeight: IslandLayoutEngine.Focus.wheelRowHeight)
+        wheel.onCommit = { [timer] in timer.setMinutes(Double($0)) }
+        return wheel
+    }
+
+    func updateNSView(_ wheel: FocusMinuteWheel, context: Context) { wheel.set(value: Int(timer.minutes)) }
 }
 
 /// Apple Anımsatıcılar listesi: bugün ve gecikmiş olanlar, tek tıkla tamamla, satır içi ekle.

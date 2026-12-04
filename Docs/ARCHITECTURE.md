@@ -529,12 +529,15 @@ Oturum çalışma hatası veya kamera ayrılması dinlenir; Ayna açıkken kamer
   tetikler. Kopyanın kaynağı olarak önceki uygulama atanır. Parola yöneticisi türleri
   (`org.nspasteboard.ConcealedType/TransientType`) atlanır; görseller ImageIO ile ≤640 px PNG'ye
   küçültülür; yalnızca metin/dosya öğeleri diske yazılır. macOS 15.4+ `accessBehavior` gözetilir.
-- **Pomodoro**: bitiş anı `Date` olarak tutulur (uyku/saat kaymasına dayanıklı); tek bir
-  `Task.sleep(bitişe kadar)`; bitince ses + bildirim + faz ilerlemesi (4 odakta bir uzun mola).
-  Zamanlayıcı çalışırken ada kapalıyken kanatlarda halka + geri sayım gösterir. Oturum (faz, çalışıyor /
-  duraklatıldı, tamamlanan odak sayısı) yalnızca durum değişiminde `UserDefaults`'a yazılır ve yeniden açılışta
-  sürdürülür (`FocusSessionRestore`, IslandCore, testli): çalışan oturum aynı bitişe hizalanır, duraklatılmış
-  oturum kalan süreyle döner, kapalıyken süresi dolan faz sessizce bir sonrakine geçer (ses/bildirim yok).
+- **Odak zamanlayıcısı** (4 Aralık 2026'dan beri tek süre, mola yok): bitiş anı `Date` olarak tutulur (uyku/saat
+  kaymasına dayanıklı); tek bir `Task.sleep(bitişe kadar)`; bitince ses + bildirim, zamanlayıcı başa döner. Süre,
+  iPhone Saat uygulamasındaki gibi bir dakika çarkıyla seçilir (`FocusMinuteWheel`: 8 yeniden kullanılan metin katmanı,
+  yalnız çevrilirken iş yapar; trackpad'de dokunsal tık). Çalışırken panelde geri sayım, bitiş saati, "İptal" ve
+  çevresinde ilerleme halkası olan "Duraklat" görünür. Ada kapalıyken kanatlarda halka + geri sayım. Oturum
+  (çalışıyor / duraklatıldı) yalnızca durum değişiminde `UserDefaults`'a yazılır ve yeniden açılışta sürdürülür
+  (`FocusSessionRestore`, IslandCore, testli): çalışan oturum aynı bitişe hizalanır, duraklatılmış oturum kalan
+  süreyle döner, kapalıyken süresi dolan oturum sessizce başa döner (ses/bildirim yok). Eski sürümden molada kalmış
+  oturum sürdürülmez.
 - **Takvim**: 24 saatlik etkinlikler; konum/not/URL içindeki Zoom/Meet/Teams/Webex/FaceTime
   bağlantısı `NSDataDetector` ile bulunur → "Katıl" düğmesi.
 - **Quick Notes**: tek Markdown dosyası, 600 ms debounce ile atomik kayıt; pin ile ada açık kalır.
