@@ -84,9 +84,10 @@ final class NativeSurfaceMotion {
         setPath(pose.path(canvasWidth: canvasWidth, style: style))
     }
 
-    func morph(to pose: Pose, spec: SpringSpec) {
-        synchronize()
+    func morph(to pose: Pose, spec: SpringSpec, relaxSpec: SpringSpec? = nil, at time: CFTimeInterval? = nil) {
+        synchronize(at: time)
         state.morph(to: pose, spec: spec)
+        if let relaxSpec { state.scale.animate(to: pose.scale, spec: relaxSpec) }
         submit()
     }
 
@@ -114,8 +115,8 @@ final class NativeSurfaceMotion {
         return current
     }
 
-    private func synchronize() {
-        let time = now()
+    private func synchronize(at time: CFTimeInterval? = nil) {
+        let time = time ?? now()
         state.step(max(0, time - stamp)); stamp = time
     }
 

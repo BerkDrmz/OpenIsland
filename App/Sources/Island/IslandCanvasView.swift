@@ -45,8 +45,6 @@ final class IslandCanvasView: NSView {
     private(set) var compositorOnlyMotion = false
     private var hasSurfaceMotion: Bool { driver.isRunning || compositorOnlyMotion }
     private var pendingOpening: DispatchWorkItem?
-    /// Hızlı hover'da yüzey açılışa peek sırasında başladı; içerik açılış kesinleşince belirir.
-    private var anticipatedOpening = false
 
     private var slots: [ContentSlot] = []
     private var lastShapeKey: [CGFloat] = []
@@ -165,13 +163,16 @@ final class IslandCanvasView: NSView {
         }
     }
 
-    static func anticipatesOpening(_ configuration: IslandConfiguration) -> Bool {
+    private static func usesSingleHoverTransition(_ configuration: IslandConfiguration) -> Bool {
         configuration.expandsOnHover && configuration.hoverExpandDelay <= 0.12
     }
 
     private func modelDidChange() {
         observeModel()
-        let revealsExpanded = model.presentation.isExpanded && !displayedPresentation.isExpanded
+        if !model.presentation.isExpanded {
+            pendingOpening?.cancel()
+            pendingOpening = nil
+        }
         let style = AppMotion.effectiveStyle(model.motionStyle)
         if lastMotionStyle != style {
             lastMotionStyle = style
@@ -185,31 +186,25 @@ final class IslandCanvasView: NSView {
         } else if !model.machine.context.isFileDragActive {
             dropZone = nil
         }
-        // Hızlı hover (hover ile açılma açık, gecikme ≤ 120 ms): peek, açılış yayının başlangıcıdır. İmleç girer girmez
-        // yüzey açık boyuta tek yayla ilerler (Ayarlar önizlemesindeki gibi); açılış kesinleşince içerik belirir, imleç
-        // gecikme dolmadan çıkarsa yüzey aynı yaydan geri kapanır. Ayrı peek yayı açılışı "yavaş büyü → fırla" kırığıyla
-        // başlatıyordu (gerçek fareyle kare kare ölçüldü, 2 Kasım).
-        if case .peek = model.presentation, model.hud == nil, model.notice == nil {
-            if anticipatedOpening { return }
-            if !surfacePresentation.isExpanded, Self.anticipatesOpening(model.machine.configuration) {
-                let tab = model.machine.context.lastTab
-                let opening = IslandPresentation.expanded(tab)
-                anticipatedOpening = true
-                if FrameDriver.isLogging { FrameDriver.note("opening anticipated (fast hover) \(tab)") }
-                applySurface(layout: IslandLayoutEngine.layout(for: opening, metrics: model.metrics), presentation: opening,
-                             spec: AppMotion.morph(from: surfacePresentation, to: opening, style: AppMotion.effectiveStyle(model.motionStyle)))
-                return
-            }
+        // A fast hover still uses just one spring, but only after hover
+        // confirmation. Starting a full-width outline during peek races the
+        // panel's first draw and makes a cancelled hover visibly jump.
+        if case .peek(let activity) = model.presentation, !displayedPresentation.isExpanded,
+           model.hud == nil, model.notice == nil,
+           Self.usesSingleHoverTransition(model.machine.configuration),
+           surfacePresentation == (activity.map(IslandPresentation.compact) ?? .idle) {
+            return
         }
-        if !model.presentation.isExpanded { anticipatedOpening = false } // gecikme dolmadan çıkıldı: yüzey geri kapanır
         let target = (layout: model.layout, presentation: model.presentation)
         if FrameDriver.isLogging {
             FrameDriver.note("model \(model.presentation) \(Int(model.layout.size.width))x\(Int(model.layout.size.height)) pinned=\(model.isPinned) relax=\(model.isRelaxing) hud=\(model.hud != nil) notice=\(model.notice != nil) content=\(model.metrics.content) hovering=\(model.machine.context.isHovering)")
         }
-        let readyOpening = morph(toLayout: target.layout, presentation: target.presentation)
+        let closing = surfacePresentation.isExpanded && !target.presentation.isExpanded
+        let outgoing = closing ? slots.last { $0.isExpanded && !$0.isRemoving } : nil
+        let readyOpening = closing ? nil : morph(toLayout: target.layout, presentation: target.presentation)
         if model.presentation != displayedPresentation || model.presentation.expandedTab != displayedTab {
             let t0 = CACurrentMediaTime()
-            rebuildContent(animated: true)
+            rebuildContent(animated: true, deferringRemovalOf: outgoing)
             if FrameDriver.isLogging { FrameDriver.note(String(format: "rebuildContent %.2f ms", (CACurrentMediaTime() - t0) * 1000)) }
         } else {
             slots.forEach { $0.view.refresh() }
@@ -226,6 +221,14 @@ final class IslandCanvasView: NSView {
                                                  completionHandler: { MainActor.assumeIsolated { overlay.removeFromSuperview() } })
             collapsed?()
         }
+        if closing {
+            // Stage the destination before starting the clock. The outline
+            // and removal fade must be sent in the same turn and transaction.
+            applySurface(layout: target.layout, presentation: target.presentation,
+                         spec: AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style),
+                         closing: outgoing)
+            if nativeSurface?.ownsPath == true { CATransaction.flush() }
+        }
         let relaxTarget = model.isRelaxing ? Double(AppMotion.relaxScale) : 1
         if relax.target != relaxTarget {
             let spec = style == .reduced ? AppMotion.reduced : AppMotion.relax
@@ -233,10 +236,6 @@ final class IslandCanvasView: NSView {
             relax.animate(to: relaxTarget, spec: spec)
             driveSurfaceMotion()
         }
-        // A warmed host is unhidden in this event. Submit its reveal together
-        // with the outline before another main-queue task can block the next
-        // implicit run-loop commit. Once per opening, never once per frame.
-        if revealsExpanded, nativeSurface?.ownsPath == true { CATransaction.flush() }
     }
 
     // MARK: - Yüzey morph'u (IslandRootView.morph ile aynı mantık)
@@ -259,58 +258,69 @@ final class IslandCanvasView: NSView {
         // but only while its host is still attached. A new host keeps its first
         // presented-frame preparation, so no cold texture draw interrupts motion.
         let contentIsDrawn = spareExpanded?.hasBeenShown == true || slots.contains { $0.isExpanded && $0.isRemoving }
-        if presentation.isExpanded && !surfacePresentation.isExpanded && contentIsDrawn {
+        if presentation.isExpanded && !surfacePresentation.isExpanded {
             let work = DispatchWorkItem { [weak self] in
-                if FrameDriver.isLogging { FrameDriver.note("opening spring start (drawn content)") }
-                self?.applySurface(layout: layout, presentation: presentation, spec: spec)
-                self?.pendingOpening = nil
+                guard let self, self.model.presentation == presentation, self.model.layout == layout else { return }
+                self.pendingOpening = nil
+                if FrameDriver.isLogging { FrameDriver.note(contentIsDrawn ? "opening spring start (drawn content)" : "opening spring start") }
+                self.applySurface(layout: layout, presentation: presentation, spec: spec)
+                if self.nativeSurface?.ownsPath == true { CATransaction.flush() }
             }
             pendingOpening = work
-            let attached = window != nil && (spareExpanded?.window === window || slots.contains { $0.isExpanded && $0.isRemoving && $0.view.window === window })
-            if attached { return work }
-            DispatchQueue.main.async(execute: work)
-        } else if presentation.isExpanded && !surfacePresentation.isExpanded {
-            // Önce hedef içerik kurulup yerleşir ve ilk karesi ekrana çıkar (katman dokuları render sunucusuna yüklenir),
-            // sonra taze bir yay saati başlar. SwiftUI'de de ağır ilk çizim hareketten önce biter; hareket kesintisiz.
-            let work = DispatchWorkItem { [weak self] in
-                if FrameDriver.isLogging { FrameDriver.note("opening spring start") }
-                self?.applySurface(layout: layout, presentation: presentation, spec: spec)
-                self?.pendingOpening = nil
+            // Return a staging action: schedule the first-frame wait only
+            // AFTER rebuildContent has attached and laid out the new host.
+            // A ready host pays no extra frame wait.
+            return DispatchWorkItem { [weak self] in
+                guard let self, !work.isCancelled else { return }
+                self.layoutSubtreeIfNeeded()
+                if contentIsDrawn || self.window?.isVisible != true {
+                    work.perform()
+                } else {
+                    CATransaction.flush()
+                    FrameDriver.afterPresentedFrame(of: self) { if !work.isCancelled { work.perform() } }
+                }
             }
-            pendingOpening = work
-            FrameDriver.afterPresentedFrame(of: self) { if !work.isCancelled { work.perform() } }
         } else {
             applySurface(layout: layout, presentation: presentation, spec: spec)
         }
         return nil
     }
 
-    private func applySurface(layout: IslandLayout, presentation: IslandPresentation, spec: SpringSpec) {
+    private func applySurface(layout: IslandLayout, presentation: IslandPresentation, spec: SpringSpec,
+                              closing outgoing: ContentSlot? = nil) {
         let wasExpanded = surfacePresentation.isExpanded
         if surfaceLayout != layout || surfacePresentation != presentation { surfaceTransitionFrom = surfacePresentation }
         surfaceLayout = layout
         surfacePresentation = presentation
+        let style = AppMotion.effectiveStyle(model.motionStyle)
+        media.retarget(presentation: presentation, metrics: model.metrics, spec: spec, style: style)
         nativeSurface?.update(canvasWidth: bounds.width, style: model.metrics.style)
+        let start = CACurrentMediaTime()
+        if nativeSurface?.ownsPath == true { synchronizeNativeGeometry(at: start) }
+        let scale = Double(model.isRelaxing ? AppMotion.relaxScale : 1)
+        let relaxSpec = relax.target == scale ? nil : (style == .reduced ? AppMotion.reduced : AppMotion.relax)
+        if let relaxSpec { relax.animate(to: scale, spec: relaxSpec) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         nativeSurface?.morph(to: .init(width: layout.size.width, height: layout.size.height,
                                      topRadius: layout.topCornerRadius, bottomRadius: layout.bottomCornerRadius,
-                                     topInset: layout.topInset, scale: relax.target), spec: spec)
+                                     topInset: layout.topInset, scale: scale), spec: spec, relaxSpec: relaxSpec, at: start)
         width.animate(to: layout.size.width, spec: spec)
         height.animate(to: layout.size.height, spec: spec)
         topRadius.animate(to: layout.topCornerRadius, spec: spec)
         bottomRadius.animate(to: layout.bottomCornerRadius, spec: spec)
         topInset.animate(to: layout.topInset, spec: spec)
-        media.retarget(presentation: presentation, metrics: model.metrics, spec: spec, style: AppMotion.effectiveStyle(model.motionStyle))
-        if wasExpanded != presentation.isExpanded {
-            slots.first { $0.isExpanded && !$0.isRemoving }?.setVisible(presentation.isExpanded,
-                spec: presentation.isExpanded ? AppMotion.contentIn(AppMotion.effectiveStyle(model.motionStyle))
-                                              : AppMotion.contentOut(AppMotion.effectiveStyle(model.motionStyle)))
+        if !wasExpanded && presentation.isExpanded {
+            slots.first { $0.isExpanded && !$0.isRemoving }?.setVisible(true, spec: AppMotion.contentIn(style), at: start)
         }
+        outgoing?.remove(spec: AppMotion.contentOut(style), at: start)
+        CATransaction.commit()
         driveSurfaceMotion()
     }
 
     // MARK: - İçerik (IslandStateContent karşılığı)
 
-    private func rebuildContent(animated: Bool) {
+    private func rebuildContent(animated: Bool, deferringRemovalOf outgoing: ContentSlot? = nil) {
         let presentation = model.presentation
         let key = ContentKey(presentation, notice: model.notice)
         displayedPresentation = presentation
@@ -320,17 +330,13 @@ final class IslandCanvasView: NSView {
             current.view.refresh()
             return
         }
-        for slot in slots where !slot.isRemoving {
+        for slot in slots where !slot.isRemoving && slot !== outgoing {
             slot.remove(spec: animated ? AppMotion.contentOut(style) : nil)
         }
         // Kapanış geçişi bitmeden yeniden açılırsa aynı içerik geri döner (SwiftUI'de görünüm geçiş bitince kalkar).
         if key == .expanded, let removing = slots.last(where: { $0.isExpanded && $0.isRemoving }) {
             for slot in slots where !slot.isRemoving { slot.remove(spec: animated ? AppMotion.contentOut(style) : nil) }
-            // Fast hover may already have retargeted the surface during peek.
-            // In that case applySurface will not run again after revival: the
-            // outgoing content must reverse its own fade here, not stay at 0.
             removing.revive(spec: surfacePresentation.isExpanded ? AppMotion.contentIn(style) : nil)
-            anticipatedOpening = false
             slots.removeAll { $0 === removing }
             slots.append(removing)
             removing.view.refresh() // saydamlık bulunduğu yerden açılış yayıyla geri gelir (applySurface → setVisible)
@@ -339,7 +345,10 @@ final class IslandCanvasView: NSView {
             return
         }
         let spare = key == .expanded ? takeSpareExpanded() : nil
-        guard let view = spare ?? IslandContentFactory.make(key, model: model, environment: environment) else { return }
+        guard let view = spare ?? IslandContentFactory.make(key, model: model, environment: environment) else {
+            if !slots.isEmpty && outgoing == nil { driveSurfaceMotion() }
+            return
+        }
         let slot = ContentSlot(key: key, view: view, blurs: style != .reduced && !key.isExpanded)
         slot.onRemovalFinished = { [weak self] in
             guard let self, self.compositorOnlyMotion else { return }
@@ -368,19 +377,14 @@ final class IslandCanvasView: NSView {
             contentView.addSubview(view, positioned: .below, relativeTo: media)
         }
         spare?.activate()
-        if key.isExpanded, anticipatedOpening {
-            // Yüzey peek'ten beri açılıyor: içerik şimdi, açılış yayının giriş eğrisiyle belirir.
-            anticipatedOpening = false
-            slot.begin(visible: false, animated: false, spec: nil)
-            slot.setVisible(true, spec: AppMotion.contentIn(style))
-        } else if key.isExpanded {
+        if key.isExpanded {
             // Yüzey hazırlanıp hareket etmeye başlayınca belirir (surfacePresentation genişlediğinde).
             slot.begin(visible: surfacePresentation.isExpanded, animated: false, spec: nil)
         } else {
             slot.begin(visible: true, animated: animated, spec: AppMotion.contentIn(style))
         }
         applyFrame()
-        driveSurfaceMotion()
+        if outgoing == nil { driveSurfaceMotion() }
     }
 
     // MARK: - Kare
@@ -407,8 +411,8 @@ final class IslandCanvasView: NSView {
         } else { driver.start() }
     }
 
-    private func synchronizeNativeGeometry() {
-        guard let state = nativeSurface?.snapshot(at: CACurrentMediaTime()) else { return }
+    private func synchronizeNativeGeometry(at time: CFTimeInterval = CACurrentMediaTime()) {
+        guard let state = nativeSurface?.snapshot(at: time) else { return }
         width = state.width; height = state.height; topRadius = state.topRadius
         bottomRadius = state.bottomRadius; topInset = state.topInset; relax = state.scale
     }
@@ -424,7 +428,13 @@ final class IslandCanvasView: NSView {
 
     private func tick(_ dt: Double) -> Bool {
         let logging = FrameDriver.isLogging, t0 = logging ? CACurrentMediaTime() : 0
-        width.step(dt); height.step(dt); topRadius.step(dt); bottomRadius.step(dt); topInset.step(dt); relax.step(dt)
+        if nativeSurface?.ownsPath == true {
+            // The media/slot fallback still needs a client tick, but its
+            // geometry must describe the same surface the compositor shows.
+            synchronizeNativeGeometry()
+        } else {
+            width.step(dt); height.step(dt); topRadius.step(dt); bottomRadius.step(dt); topInset.step(dt); relax.step(dt)
+        }
         var surface = width.isActive || height.isActive || topRadius.isActive || bottomRadius.isActive
             || topInset.isActive || relax.isActive
         for slot in slots { surface = slot.step(dt) || surface }
@@ -609,8 +619,8 @@ final class ContentSlot {
         if nativeOpacity { publishOpacity() }
     }
 
-    func setVisible(_ visible: Bool, spec: SpringSpec) {
-        if nativeOpacity { synchronizeProgress() }
+    func setVisible(_ visible: Bool, spec: SpringSpec, at time: CFTimeInterval = CACurrentMediaTime()) {
+        if nativeOpacity { synchronizeProgress(at: time) }
         progress.animate(to: visible ? 1 : 0, spec: spec)
         if nativeOpacity { publishOpacity() }
     }
@@ -622,8 +632,8 @@ final class ContentSlot {
         if let spec { setVisible(true, spec: spec) }
     }
 
-    func remove(spec: SpringSpec?) {
-        if nativeOpacity { synchronizeProgress() }
+    func remove(spec: SpringSpec?, at time: CFTimeInterval = CACurrentMediaTime()) {
+        if nativeOpacity { synchronizeProgress(at: time) }
         isRemoving = true
         // Kaldırılan içerik saydamlıkla söner (bulanıklık yalnız girişte; SwiftUI `.opacity` kaldırma geçişi).
         RevealBlur.apply(radius: 0, to: view.layer)
@@ -637,8 +647,7 @@ final class ContentSlot {
         return progress.isActive
     }
 
-    private func synchronizeProgress() {
-        let now = CACurrentMediaTime()
+    private func synchronizeProgress(at now: CFTimeInterval = CACurrentMediaTime()) {
         progress.step(max(0, now - progressStamp)); progressStamp = now
     }
 
@@ -886,7 +895,7 @@ extension IslandCanvasView {
     private var isPresentingTransient: Bool { model.notice != nil || model.hud != nil }
 
     private func prepareSpareExpanded() {
-        guard spareExpanded == nil, window != nil, !model.presentation.isExpanded, !hasSurfaceMotion, !isPresentingTransient else {
+        guard spareExpanded == nil, window != nil, !model.machine.isEngaged, !hasSurfaceMotion, !isPresentingTransient else {
             if spareExpanded == nil, window != nil, !model.presentation.isExpanded { scheduleSpareExpanded(after: 0.25) }
             return
         }
