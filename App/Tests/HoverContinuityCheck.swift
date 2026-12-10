@@ -76,7 +76,7 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         let shape = canvas.subviews.compactMap { $0 as? ShapeView }.first!.shapeLayer
         let park = shape.path!.boundingBoxOfPath
         if CommandLine.arguments.last == "--uniform" {
-            await verifyUniformMotion(model: model, canvas: canvas, shape: shape, park: park)
+            await verifyUniformMotion(model: model, canvas: canvas, shape: shape)
             window.close()
             env.shutdown()
             exit(failures.isEmpty ? 0 : 1)
@@ -169,75 +169,133 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         exit(failures.isEmpty ? 0 : 1)
     }
 
-    private func verifyUniformMotion(model: IslandViewModel, canvas: IslandCanvasView,
-                                     shape: CAShapeLayer, park: CGRect) async {
+    private func verifyUniformMotion(model: IslandViewModel, canvas: IslandCanvasView, shape: CAShapeLayer) async {
+        struct Curve {
+            let from: CGRect
+            let to: CGRect
+            let outline: CAKeyframeAnimation
+            let fade: CAKeyframeAnimation
+        }
+
         func pathAnimation() -> CAKeyframeAnimation? {
             shape.animation(forKey: NativeSurfaceMotion.animationKey) as? CAKeyframeAnimation
         }
-        func layerAnimation<T: NSView>(for type: T.Type, in view: NSView) -> (CALayer, CAKeyframeAnimation)? {
-            if view is T, let layer = view.layer,
-               let animation = layer.animation(forKey: ContentSlot.revealAnimationKey) as? CAKeyframeAnimation {
-                return (layer, animation)
-            }
-            return view.subviews.lazy.compactMap { layerAnimation(for: type, in: $0) }.first
+        func host(in view: NSView) -> ExpandedContentView? {
+            if let expanded = view as? ExpandedContentView { return expanded }
+            return view.subviews.lazy.compactMap { host(in: $0) }.first
         }
-        func compareFade<T: NSView>(_ type: T.Type, _ label: String, to reference: CAKeyframeAnimation?) -> CAKeyframeAnimation? {
-            guard let surface = pathAnimation(), let (layer, fade) = layerAnimation(for: type, in: canvas) else {
+        func captureCurve(_ label: String, from: CGRect, to layout: IslandLayout, opening: Bool) -> Curve? {
+            guard let outline = pathAnimation(), let expanded = host(in: canvas), let layer = expanded.layer,
+                  let fade = layer.animation(forKey: ContentSlot.revealAnimationKey) as? CAKeyframeAnimation,
+                  let paths = outline.values as? [CGPath], let first = paths.first?.boundingBoxOfPath,
+                  let last = paths.last?.boundingBoxOfPath else {
                 check(false, "\(label): missing native shell or opacity animation"); return nil
             }
-            check(abs(shape.convertTime(surface.beginTime, to: nil) - layer.convertTime(fade.beginTime, to: nil)) < 0.000001,
+            check(abs(shape.convertTime(outline.beginTime, to: nil) - layer.convertTime(fade.beginTime, to: nil)) < 0.000001,
                   "\(label): shell and content used different clocks")
             check(layer.filters?.isEmpty != false, "\(label): expensive reveal filter attached")
-            if let reference {
-                check(reference.duration == fade.duration && reference.keyTimes == fade.keyTimes
-                      && (reference.values as? [NSNumber]) == (fade.values as? [NSNumber]),
-                      "\(label): reveal curve differs from the file target")
+            // The analytic snapshot can settle within the solver's 1e-4
+            // tolerance between the previous animation and first sample.
+            let initial = [first.width - from.width, first.height - from.height,
+                           first.midX - from.midX, first.minY - from.minY]
+            let final = [last.width - layout.size.width, last.height - layout.size.height,
+                         last.midX - canvas.bounds.midX, last.minY - layout.topInset]
+            check((initial + final).allSatisfy { abs($0) < 0.001 },
+                  "\(label): shell bounds/anchor differ: start \(initial); end \(final)")
+            if opening {
+                let panels = expanded.subviews.compactMap { $0 as? PanelContainer }
+                check(panels.filter { !$0.isHidden }.count == 1
+                      && panels.allSatisfy { $0.layer?.animation(forKey: "fade") == nil },
+                      "\(label): a second panel crossfade was started on normal opening")
             }
-            return fade
+            return Curve(from: first, to: last, outline: outline, fade: fade)
         }
-        for style in MotionStyle.allCases {
-            for tab in ExpandedTab.allCases {
-                check(AppMotion.morph(from: .idle, to: .expanded(tab), style: style)
-                    == AppMotion.morph(from: .idle, to: .dropTarget, style: style), "\(tab) / \(style): open spring mismatch")
-                check(AppMotion.morph(from: .expanded(tab), to: .idle, style: style)
-                    == AppMotion.morph(from: .dropTarget, to: .idle, style: style), "\(tab) / \(style): close spring mismatch")
+        // Different panels have different pixel endpoints. Compare motion by
+        // normalizing width and height to each panel's own original bounds.
+        func compare(_ result: Curve?, with music: Curve?, label: String) {
+            guard let result, let music else { check(false, "\(label): missing comparison or Music oracle"); return }
+            check(result.fade.duration == music.fade.duration && result.fade.keyTimes == music.fade.keyTimes
+                      && (result.fade.values as? [NSNumber]) == (music.fade.values as? [NSNumber]),
+                  "\(label): content reveal differs from Music")
+            guard let actual = result.outline.values as? [CGPath],
+                  let expected = music.outline.values as? [CGPath] else {
+                check(false, "\(label): unavailable path samples"); return
             }
+            let count = min(actual.count, expected.count)
+            check(count > 20, "\(label): no intermediate geometry")
+            func fraction(_ bounds: CGRect, _ curve: Curve) -> CGPoint {
+                CGPoint(x: (bounds.width - curve.from.width) / (curve.to.width - curve.from.width),
+                        y: (bounds.height - curve.from.height) / (curve.to.height - curve.from.height))
+            }
+            check(zip(actual.prefix(count), expected.prefix(count)).allSatisfy { a, b in
+                let p = fraction(a.boundingBoxOfPath, result), q = fraction(b.boundingBoxOfPath, music)
+                return abs(p.x - q.x) < 0.00001 && abs(p.y - q.y) < 0.00001
+            }, "\(label): intermediate outline progress differs from Music")
         }
-        model.configure(.init(hoverExpandDelay: 0.25))
-        model.send(.fileDragEntered)
-        _ = await wait(800) { pathAnimation() != nil }
-        let openReference = compareFade(DropZoneContentView.self, "file target open", to: nil)
-        check(canvas.compositorOnlyMotion, "file target opened with an extra client frame loop")
-        _ = await wait(2000) { pathAnimation() == nil }
-        model.send(.fileDragEnded(dropped: false))
-        _ = await wait(800) { pathAnimation() != nil }
-        let closeReference = compareFade(DropZoneContentView.self, "file target close", to: nil)
-        _ = await wait(2000) { pathAnimation() == nil }
-        for tab in ExpandedTab.allCases {
+        func exercise(_ tab: ExpandedTab, rest: IslandPresentation) async -> (Curve?, Curve?) {
+            let label = "\(rest) → \(tab)"
+            let park = shape.path!.boundingBoxOfPath
             model.send(.selectTab(tab))
             model.send(.pointerEntered)
             await nextMainTurn {
-                self.check(model.presentation == .peek(nil) && pathAnimation() == nil,
-                           "\(tab): hover preview introduced a separate bounce")
+                self.check(model.presentation == .peek(rest == .idle ? nil : .media) && pathAnimation() == nil,
+                           "\(label): hover preview introduced a separate bounce")
             }
-            _ = await wait(1700) { model.presentation == .expanded(tab) && pathAnimation() != nil }
-            _ = compareFade(ExpandedContentView.self, "\(tab) open", to: openReference)
-            check(canvas.compositorOnlyMotion, "\(tab): open ran a duplicate canvas frame loop")
-            _ = await wait(2600) { pathAnimation() == nil }
+            let opened = await wait(1700) { model.presentation == .expanded(tab) && pathAnimation() != nil }
+            check(opened, "\(label): confirmed opening did not animate")
+            let target = IslandLayoutEngine.layout(for: .expanded(tab), metrics: model.metrics)
+            let open = captureCurve(label + " open", from: park, to: target, opening: true)
+            check(canvas.compositorOnlyMotion, "\(label): open ran a duplicate canvas frame loop")
+            let settled = await wait(2600) { pathAnimation() == nil }
+            check(settled, "\(label): did not finish opening")
+            try? await Task.sleep(for: .milliseconds(35))
+            let expandedBounds = shape.path!.boundingBoxOfPath
             model.send(.pointerExited)
             await nextMainTurn {
                 self.check(model.presentation == .expanded(tab) && pathAnimation() == nil,
-                           "\(tab): a separate shrink started during the pointer-exit grace")
+                           "\(label): a separate shrink started during the pointer-exit grace")
             }
-            _ = await wait(800) { pathAnimation() != nil }
-            _ = compareFade(ExpandedContentView.self, "\(tab) close", to: closeReference)
-            let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park }
-            check(closed, "\(tab): close did not settle at the notch")
+            _ = await wait(900) { pathAnimation() != nil }
+            let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
+            let close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
+            let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park
+                && host(in: canvas)?.isDormant == true }
+            check(closed, "\(label): close did not return to the same resting bounds")
+            return (open, close)
+        }
+
+        for style in MotionStyle.allCases {
+            for rest in [IslandPresentation.idle, .compact(.media)] {
+                for tab in ExpandedTab.allCases {
+                    check(AppMotion.morph(from: rest, to: .expanded(tab), style: style)
+                        == AppMotion.morph(from: rest, to: .expanded(.media), style: style),
+                          "\(tab) / \(style): Music open spring mismatch")
+                    check(AppMotion.morph(from: .expanded(tab), to: rest, style: style)
+                        == AppMotion.morph(from: .expanded(.media), to: rest, style: style),
+                          "\(tab) / \(style): Music close spring mismatch")
+                }
+            }
+        }
+        model.configure(.init(hoverExpandDelay: 0.25))
+        for rest in [IslandPresentation.idle, .compact(.media)] {
+            // Drive compact-media geometry only; no Apple Events, no player
+            // launch, and no change to the user's playback or audio.
+            if rest == .compact(.media) {
+                model.send(.mediaPlaybackChanged(isPlaying: true))
+                let compact = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
+                _ = await wait(2000) { pathAnimation() == nil && shape.path!.boundingBoxOfPath.size == compact.size }
+            }
+            let (musicOpen, musicClose) = await exercise(.media, rest: rest)
+            for tab in ExpandedTab.allCases where tab != .media {
+                let (open, close) = await exercise(tab, rest: rest)
+                compare(open, with: musicOpen, label: "\(rest) / \(tab) open")
+                compare(close, with: musicClose, label: "\(rest) / \(tab) close")
+            }
         }
         model.cancelPendingEffects()
         let result = try! JSONSerialization.data(withJSONObject: ["checks": checks, "failures": failures], options: [.prettyPrinted, .sortedKeys])
         try! result.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
-        print("\(checks) uniform-motion checks, \(failures.count) failures")
+        print("\(checks) Music-reference motion checks, \(failures.count) failures")
     }
 
     // No capture, logging, injected stall, or profiler while counting CPU.

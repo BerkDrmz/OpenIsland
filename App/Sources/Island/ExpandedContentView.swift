@@ -56,12 +56,12 @@ final class ExpandedContentView: FlippedView, IslandContentView {
     /// Önceden kurulmuş görünümü açılış anında devreye alır (panelin `didShow`'u burada).
     func activate() {
         // Kapanış işi ertelenmişken yeniden açıldı: görünüm hâlâ etkin, yalnız başlık/sekme eşitlenir.
-        guard isDormant else { refresh(); return }
+        guard isDormant else { refreshForOpening(); return }
         isDormant = false
         defer { hasBeenShown = true }
         endPanelPrewarm()
         let t0 = CACurrentMediaTime()
-        refresh()
+        refreshForOpening()
         let t1 = CACurrentMediaTime()
         if let tab = activeTab { panels[tab]?.fadeIn(duration: 0) }
         if FrameDriver.isLogging {
@@ -73,7 +73,16 @@ final class ExpandedContentView: FlippedView, IslandContentView {
     func markPresented() {
         guard isDormant else { return }
         hasBeenShown = true
+        if let activeTab { panels[activeTab]?.hasPresentedBody = true }
+        for tab in prewarming { panels[tab]?.hasPresentedBody = true }
     }
+
+    /// A retained host does not guarantee that the requested tab has drawn.
+    func hasPresentedPanel(_ tab: ExpandedTab) -> Bool {
+        panels[tab]?.hasPresentedBody == true
+    }
+
+    func isShowingPanel(_ tab: ExpandedTab) -> Bool { activeTab == tab && !isDormant }
 
     var hasUnbuiltPanels: Bool { environment.preferences.visibleTabs.contains { panels[$0] == nil } }
 
@@ -102,6 +111,7 @@ final class ExpandedContentView: FlippedView, IslandContentView {
         prewarming.append(tab)
         FrameDriver.afterPresentedFrame(of: self) { [weak self] in
             guard let self, self.isDormant else { return }
+            self.markPresented()
             self.endPanelPrewarm()
         }
     }
@@ -119,6 +129,7 @@ final class ExpandedContentView: FlippedView, IslandContentView {
         guard !isDormant else { return }
         isDormant = true
         hasBeenShown = true
+        if let activeTab { panels[activeTab]?.hasPresentedBody = true }
         panels.values.forEach { $0.suspend() }
         Self.resetTransientState(in: self)
     }
@@ -173,18 +184,24 @@ final class ExpandedContentView: FlippedView, IslandContentView {
     private var tallestMetrics: NotchMetrics?
     private var tallestHeight: CGFloat = 0
 
-    func refresh() {
+    func refresh() { refresh(animateTabChange: true) }
+
+    func refreshForOpening() { refresh(animateTabChange: false) }
+
+    private func refresh(animateTabChange: Bool) {
         header.refresh()
         banner.refresh()
-        if let tab = model.presentation.expandedTab, tab != activeTab { select(tab) }
+        if let tab = model.presentation.expandedTab, tab != activeTab {
+            select(tab, animateTabChange: animateTabChange)
+        }
         needsLayout = true
     }
 
-    private func select(_ tab: ExpandedTab) {
+    private func select(_ tab: ExpandedTab, animateTabChange: Bool) {
         let style = AppMotion.effectiveStyle(model.motionStyle)
         let fade = AppMotion.tabFade(style)
-        let isFirst = activeTab == nil
         let previous = activeTab
+        let crossfade = animateTabChange && previous != nil
         // Build and lay out the new body before starting either fade. Under
         // rapid retargeting keep at most two bodies in the composite: older
         // departing panels are already superseded, not new user selections.
@@ -205,9 +222,12 @@ final class ExpandedContentView: FlippedView, IslandContentView {
         container.layoutSubtreeIfNeeded()
         CATransaction.begin()
         if let previous, let old = panels[previous] {
-            old.fadeOut(duration: fade.leave)
+            if crossfade { old.fadeOut(duration: fade.leave) }
+            else { old.hideImmediately() }
         }
-        container.fadeIn(duration: isFirst ? 0 : fade.enter)
+        // On normal opening the shared shell reveal already animates opacity.
+        // Do not stack a tab crossfade on top of that (it is only for an open island).
+        container.fadeIn(duration: crossfade ? fade.enter : 0)
         CATransaction.commit()
         container.announceLayoutChange()
     }
@@ -264,6 +284,7 @@ extension IslandPanel {
 @MainActor
 final class PanelContainer: FlippedView {
     let panel: IslandPanel
+    var hasPresentedBody = false
     private(set) var isFadingOut = false
     private var isShown = false
     private var hideWork: DispatchWorkItem?
@@ -316,6 +337,10 @@ final class PanelContainer: FlippedView {
 
     func finishFadeOut() {
         guard isFadingOut else { return }
+        hideImmediately()
+    }
+
+    func hideImmediately() {
         cancelFadeOut()
         isHidden = true
         layer?.removeAnimation(forKey: "fade")

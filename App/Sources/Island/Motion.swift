@@ -33,8 +33,8 @@ enum AppMotion {
     static let livelyResize = SpringSpec(response: 0.26, damping: 0.95)
     static let naturalResize = SpringSpec(response: 0.28, damping: 0.95)
 
-    // Shelf without a drag and every other normal tab use this same shell
-    // motion. A drop target shares the spring, not the content or input state.
+    // The Music tab's shell motion is the reference for normal expansion.
+    // Only the destination geometry varies by tab; media layers stay separate.
     static func panelOpening(_ style: MotionStyle) -> SpringSpec {
         switch style {
         case .expressive: livelyExpand

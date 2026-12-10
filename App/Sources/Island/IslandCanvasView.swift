@@ -247,7 +247,13 @@ final class IslandCanvasView: NSView {
         // Already displayed content can start in this input event after refresh,
         // but only while its host is still attached. A new host keeps its first
         // presented-frame preparation, so no cold texture draw interrupts motion.
-        let contentIsDrawn = spareExpanded?.hasBeenShown == true || slots.contains { $0.isExpanded && $0.isRemoving }
+        let contentIsDrawn = presentation.expandedTab.map { tab in
+            spareExpanded?.hasPresentedPanel(tab) == true
+                || slots.contains { slot in
+                    guard slot.isExpanded, slot.isRemoving, let host = slot.view as? ExpandedContentView else { return false }
+                    return host.hasPresentedPanel(tab) || host.isShowingPanel(tab)
+                }
+        } ?? false
         let startsExpanded = presentation.isExpanded && !surfacePresentation.isExpanded
         let startsDrop = presentation == .dropTarget && surfacePresentation != .dropTarget
         if startsExpanded || startsDrop {
@@ -318,7 +324,11 @@ final class IslandCanvasView: NSView {
         displayedTab = presentation.expandedTab
         let style = AppMotion.effectiveStyle(model.motionStyle)
         if let current = slots.last(where: { !$0.isRemoving }), current.key == key {
-            current.view.refresh()
+            if !surfacePresentation.isExpanded, let host = current.view as? ExpandedContentView {
+                host.refreshForOpening()
+            } else {
+                current.view.refresh()
+            }
             return
         }
         for slot in slots where !slot.isRemoving && slot !== outgoing {
@@ -330,7 +340,8 @@ final class IslandCanvasView: NSView {
             removing.revive(spec: surfacePresentation.isExpanded ? AppMotion.contentIn(style) : nil)
             slots.removeAll { $0 === removing }
             slots.append(removing)
-            removing.view.refresh() // saydamlık bulunduğu yerden açılış yayıyla geri gelir (applySurface → setVisible)
+            // A reopen also uses only the shell's reveal, not a second tab fade.
+            (removing.view as? ExpandedContentView)?.refreshForOpening()
             applyFrame()
             driveSurfaceMotion()
             return
@@ -928,8 +939,8 @@ extension IslandCanvasView {
             guard let self, let view, self.spareExpanded === view else { return }
             view.isHidden = true
             view.layer?.opacity = 0
-            view.endPanelPrewarm()
             view.markPresented()
+            view.endPanelPrewarm()
             next()
         }
     }
