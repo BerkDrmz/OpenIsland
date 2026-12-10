@@ -379,8 +379,18 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                            "\(label): a separate shrink started during the pointer-exit grace")
             }
             _ = await wait(900) { pathAnimation() != nil }
-            let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
+            let hasVisualRest = rest == .idle && AppMotion.effectiveStyle(model.motionStyle) != .reduced
+            let expected = hasVisualRest ? IslandPresentation.compact(.media) : rest
+            let closedLayout = IslandLayoutEngine.layout(for: expected, metrics: model.metrics)
             let close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
+            if hasVisualRest {
+                try? await Task.sleep(for: .milliseconds(310))
+                let visible = shape.presentation()?.path?.boundingBoxOfPath ?? shape.path?.boundingBoxOfPath
+                check(model.presentation == .idle && model.machine.restingActivity == nil,
+                      "\(tab): visual tail affected input or pretended to play music")
+                check((visible?.width ?? 0) > park.width + 65 && abs((visible?.height ?? 0) - park.height) < 1,
+                      "\(tab): compact outline disappeared immediately after close")
+            }
             let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park
                 && host(in: canvas)?.isDormant == true }
             check(closed, "\(label): close did not return to the same resting bounds")
@@ -400,19 +410,30 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             }
         }
         model.configure(.init(hoverExpandDelay: 0.25))
-        for rest in [IslandPresentation.idle, .compact(.media)] {
+        var playingClose: Curve?
+        for rest in [IslandPresentation.compact(.media), .idle] {
             // Drive compact-media geometry only; no Apple Events, no player
             // launch, and no change to the user's playback or audio.
             if rest == .compact(.media) {
                 model.send(.mediaPlaybackChanged(isPlaying: true))
                 let compact = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
                 _ = await wait(2000) { pathAnimation() == nil && shape.path!.boundingBoxOfPath.size == compact.size }
+            } else {
+                model.send(.mediaSessionEnded)
+                let idle = IslandLayoutEngine.layout(for: .idle, metrics: model.metrics)
+                _ = await wait(2000) { pathAnimation() == nil && shape.path!.boundingBoxOfPath.size == idle.size }
             }
             let (musicOpen, musicClose) = await exercise(.media, rest: rest)
+            if rest == .compact(.media) {
+                playingClose = musicClose
+            } else if AppMotion.effectiveStyle(model.motionStyle) != .reduced {
+                compare(musicClose, with: playingClose, label: "no music / media → playback-reference outline")
+            }
             for tab in ExpandedTab.allCases where tab != .media {
                 let (open, close) = await exercise(tab, rest: rest)
                 compare(open, with: musicOpen, label: "\(rest) / \(tab) open")
-                compare(close, with: musicClose, label: "\(rest) / \(tab) close")
+                let reference = AppMotion.effectiveStyle(model.motionStyle) == .reduced ? musicClose : playingClose
+                compare(close, with: reference, label: "\(rest) / \(tab) close")
             }
         }
         model.cancelPendingEffects()

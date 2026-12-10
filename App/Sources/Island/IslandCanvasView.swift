@@ -44,6 +44,7 @@ final class IslandCanvasView: NSView {
     private(set) var compositorOnlyMotion = false
     private var hasSurfaceMotion: Bool { driver.isRunning || compositorOnlyMotion }
     private var pendingOpening: DispatchWorkItem?
+    private var pendingHoverRest: DispatchWorkItem?
 
     private var slots: [ContentSlot] = []
     private var lastShapeKey: [CGFloat] = []
@@ -169,6 +170,16 @@ final class IslandCanvasView: NSView {
             pendingOpening = nil
         }
         let style = AppMotion.effectiveStyle(model.motionStyle)
+        if pendingHoverRest != nil {
+            let isIdleOrIdlePeek = model.presentation == .idle || model.presentation == .peek(nil)
+            let matchesCompact = surfaceLayout == IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics)
+            if !isIdleOrIdlePeek || !matchesCompact || style != lastMotionStyle || model.machine.context.isFullscreen {
+                pendingHoverRest?.cancel()
+                pendingHoverRest = nil
+            } else {
+                return // unchanged parked outline, including an unconfirmed reentry
+            }
+        }
         if lastMotionStyle != style {
             lastMotionStyle = style
             if hasSurfaceMotion {
@@ -219,13 +230,39 @@ final class IslandCanvasView: NSView {
         if closing {
             // Stage the destination before starting the clock. The outline
             // and removal fade must be sent in the same turn and transaction.
-            applySurface(layout: target.layout, presentation: target.presentation,
-                         spec: AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style),
-                         closing: outgoing)
+            let spec = AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style)
+            if surfacePresentation.isExpanded, target.presentation == .idle,
+               model.closedToIdleOnHoverExit, style != .reduced, !model.machine.context.isFullscreen {
+                closeThroughCompactOutline(spec: spec, outgoing: outgoing)
+            } else {
+                applySurface(layout: target.layout, presentation: target.presentation, spec: spec, closing: outgoing)
+            }
             if nativeSurface?.ownsPath == true { CATransaction.flush() }
         }
-        // The model keeps its pointer-exit grace. It no longer sends a
-        // separate visual shrink before the same close used by the file target.
+    }
+
+    /// Use the same silhouette and spring as Music → compact playback. This is
+    /// visual only: no phantom playback, controls, or larger invisible input area.
+    /// Existing compact activities already provide a resting outline of their own.
+    private func closeThroughCompactOutline(spec: SpringSpec, outgoing: ContentSlot?) {
+        let compact = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics)
+        applySurface(layout: compact, presentation: .idle, spec: spec, closing: outgoing)
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingHoverRest = nil
+            // A normal hover is confirmed separately by the state machine.
+            // While it is still only a peek, the remaining tuck stays visual.
+            guard self.model.presentation == .idle || self.model.presentation == .peek(nil) else { return }
+            let idle = IslandLayoutEngine.layout(for: .idle, metrics: self.model.metrics)
+            let style = AppMotion.effectiveStyle(self.model.motionStyle)
+            self.applySurface(layout: idle, presentation: .idle, spec: AppMotion.panelClosing(style))
+            if self.nativeSurface?.ownsPath == true { CATransaction.flush() }
+        }
+        pendingHoverRest = work
+        // One cancellable handoff after the visually active part of the
+        // spring. No periodic timer or extra client-side frame loop.
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.48, spec.response + 0.10), execute: work)
     }
 
     // MARK: - Yüzey morph'u (IslandRootView.morph ile aynı mantık)
