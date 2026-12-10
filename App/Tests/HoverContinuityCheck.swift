@@ -379,22 +379,71 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                            "\(label): a separate shrink started during the pointer-exit grace")
             }
             _ = await wait(900) { pathAnimation() != nil }
-            let hasVisualRest = rest == .idle && AppMotion.effectiveStyle(model.motionStyle) != .reduced
-            let expected = hasVisualRest ? IslandPresentation.compact(.media) : rest
-            let closedLayout = IslandLayoutEngine.layout(for: expected, metrics: model.metrics)
+            let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
             let close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
-            if hasVisualRest {
-                try? await Task.sleep(for: .milliseconds(310))
-                let visible = shape.presentation()?.path?.boundingBoxOfPath ?? shape.path?.boundingBoxOfPath
-                check(model.presentation == .idle && model.machine.restingActivity == nil,
-                      "\(tab): visual tail affected input or pretended to play music")
-                check((visible?.width ?? 0) > park.width + 65 && abs((visible?.height ?? 0) - park.height) < 1,
-                      "\(tab): compact outline disappeared immediately after close")
-            }
             let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park
                 && host(in: canvas)?.isDormant == true }
             check(closed, "\(label): close did not return to the same resting bounds")
             return (open, close)
+        }
+
+        // Compare the exact layer trajectory used on close, not just the
+        // outline. Music and Nook both have a live cover before closing.
+        let m = model.metrics
+        let musicPresentation = IslandPresentation.expanded(.media)
+        let compact = IslandPresentation.compact(.media)
+        let musicArt = IslandLayoutEngine.artworkSlot(for: musicPresentation, metrics: m)!
+        let musicWave = IslandLayoutEngine.waveformSlot(for: musicPresentation, metrics: m)!
+        let compactArt = IslandLayoutEngine.artworkSlot(for: compact, metrics: m)!
+        let compactWave = IslandLayoutEngine.waveformSlot(for: compact, metrics: m)!
+        let musicWidth = IslandLayoutEngine.layout(for: musicPresentation, metrics: m).size.width
+        func path(from start: CGRect?, radius: CGFloat, departure: CGRect?, to target: CGRect,
+                  targetRadius: CGFloat, style: MotionStyle) -> [(x: Double, y: Double, w: Double, h: Double, p: Double)] {
+            var item = SlotItem()
+            if let start {
+                item.retarget(rect: start, radius: radius, spec: nil, style: style)
+                _ = item.step(2)
+            }
+            item.retarget(rect: target, radius: targetRadius, spec: AppMotion.panelClosing(style), style: style,
+                          departure: departure.map { ($0, radius) })
+            return (0..<24).map { _ in
+                let point = (item.x.value, item.y.value, item.w.value, item.h.value, item.progress.value)
+                _ = item.step(1.0 / 60)
+                return point
+            }
+        }
+        for style in MotionStyle.allCases {
+            let waveReference = path(from: musicWave, radius: 0, departure: nil, to: compactWave,
+                                     targetRadius: 0, style: style)
+            let artReference = path(from: musicArt.rect, radius: musicArt.cornerRadius, departure: nil,
+                                    to: compactArt.rect, targetRadius: compactArt.cornerRadius, style: style)
+            check(MediaCloseDeparture(from: musicPresentation, metrics: m) == nil,
+                  "Music should retain its original live-layer close path")
+            check(MediaCloseDeparture(from: .idle, metrics: m) == nil, "idle changes did not request the panel handoff")
+            for tab in ExpandedTab.allCases where tab != .media {
+                let presentation = IslandPresentation.expanded(tab)
+                let seed = MediaCloseDeparture(from: presentation, metrics: m)!
+                let originalArt = IslandLayoutEngine.artworkSlot(for: presentation, metrics: m)
+                let widthDelta = IslandLayoutEngine.layout(for: presentation, metrics: m).size.width - musicWidth
+                let wave = path(from: nil, radius: 0, departure: seed.waveform,
+                                to: compactWave, targetRadius: 0, style: style)
+                let art = path(from: originalArt?.rect, radius: originalArt?.cornerRadius ?? seed.artwork.cornerRadius,
+                               departure: seed.artwork.rect, to: compactArt.rect, targetRadius: compactArt.cornerRadius, style: style)
+                check(seed.waveform.minX == musicWave.minX + widthDelta,
+                      "\(tab) / \(style): wave not anchored relative to the outgoing right edge")
+                check(wave[0].p == 0 && wave[1].p > 0 && wave[1].y > compactWave.minY + 4,
+                      "\(tab) / \(style): wave appeared directly at the compact endpoint")
+                check(zip(wave, waveReference).allSatisfy { a, b in
+                    abs(a.y-b.y)<0.001 && abs(a.w-b.w)<0.001 && abs(a.h-b.h)<0.001
+                }, "\(tab) / \(style): wave vertical/size curve diverges from Music")
+                check(zip(art, artReference).allSatisfy { a, b in
+                    abs(a.x-b.x)<0.001 && abs(a.y-b.y)<0.001 && abs(a.w-b.w)<0.001 && abs(a.h-b.h)<0.001
+                }, "\(tab) / \(style): cover curve diverges from Music")
+                if tab == .nook {
+                    check(art[0].p == artReference[0].p && art[0].p == 1,
+                          "Nook's existing cover was replaced or faded before it could move")
+                }
+            }
         }
 
         for style in MotionStyle.allCases {
@@ -410,30 +459,19 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             }
         }
         model.configure(.init(hoverExpandDelay: 0.25))
-        var playingClose: Curve?
-        for rest in [IslandPresentation.compact(.media), .idle] {
+        for rest in [IslandPresentation.idle, .compact(.media)] {
             // Drive compact-media geometry only; no Apple Events, no player
             // launch, and no change to the user's playback or audio.
             if rest == .compact(.media) {
                 model.send(.mediaPlaybackChanged(isPlaying: true))
                 let compact = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
                 _ = await wait(2000) { pathAnimation() == nil && shape.path!.boundingBoxOfPath.size == compact.size }
-            } else {
-                model.send(.mediaSessionEnded)
-                let idle = IslandLayoutEngine.layout(for: .idle, metrics: model.metrics)
-                _ = await wait(2000) { pathAnimation() == nil && shape.path!.boundingBoxOfPath.size == idle.size }
             }
             let (musicOpen, musicClose) = await exercise(.media, rest: rest)
-            if rest == .compact(.media) {
-                playingClose = musicClose
-            } else if AppMotion.effectiveStyle(model.motionStyle) != .reduced {
-                compare(musicClose, with: playingClose, label: "no music / media → playback-reference outline")
-            }
             for tab in ExpandedTab.allCases where tab != .media {
                 let (open, close) = await exercise(tab, rest: rest)
                 compare(open, with: musicOpen, label: "\(rest) / \(tab) open")
-                let reference = AppMotion.effectiveStyle(model.motionStyle) == .reduced ? musicClose : playingClose
-                compare(close, with: reference, label: "\(rest) / \(tab) close")
+                compare(close, with: musicClose, label: "\(rest) / \(tab) close")
             }
         }
         model.cancelPendingEffects()

@@ -79,7 +79,7 @@ final class MediaLayersView: FlippedView {
 
     /// Yeni sunuma göre yuvaları hedefler. `spec` nil ise yalnız görünürlük/veri güncellenir.
     func retarget(presentation: IslandPresentation, metrics: NotchMetrics, spec: SpringSpec?, style: MotionStyle? = nil,
-                  at time: CFTimeInterval = CACurrentMediaTime()) {
+                  at time: CFTimeInterval = CACurrentMediaTime(), closingFrom: IslandPresentation? = nil) {
         _ = advance(to: time)
         self.presentation = presentation
         self.metrics = metrics
@@ -87,8 +87,11 @@ final class MediaLayersView: FlippedView {
         if let style { self.style = style }
         let artSlot = hasMedia ? IslandLayoutEngine.artworkSlot(for: presentation, metrics: metrics) : nil
         let waveSlot = hasMedia ? IslandLayoutEngine.waveformSlot(for: presentation, metrics: metrics) : nil
-        artworkItem.retarget(rect: artSlot?.rect, radius: artSlot?.cornerRadius ?? 0, spec: spec, style: self.style)
-        waveformItem.retarget(rect: waveSlot, radius: 0, spec: spec, style: self.style)
+        let departure = closingFrom.flatMap { MediaCloseDeparture(from: $0, metrics: metrics) }
+        artworkItem.retarget(rect: artSlot?.rect, radius: artSlot?.cornerRadius ?? 0, spec: spec, style: self.style,
+                            departure: departure.map { ($0.artwork.rect, $0.artwork.cornerRadius) })
+        waveformItem.retarget(rect: waveSlot, radius: 0, spec: spec, style: self.style,
+                             departure: departure.map { ($0.waveform, 0) })
         artwork.shadowOpacity = presentation.isExpanded ? 0.3 : 0
         refreshMedia()
     }
@@ -108,8 +111,28 @@ final class MediaLayersView: FlippedView {
     }
 }
 
+/// Music's two media layers survive closure: they travel into the compact
+/// wings, instead of appearing there after the panel has vanished. When a
+/// panel doesn't show one of the layers, seed that travel at Music's inset
+/// from the corresponding edge of the outgoing shell, with zero opacity.
+struct MediaCloseDeparture {
+    let artwork: SlotFrame
+    let waveform: CGRect
+
+    init?(from presentation: IslandPresentation, metrics: NotchMetrics) {
+        let music = IslandPresentation.expanded(.media)
+        guard presentation.isExpanded, presentation != music,
+              let artwork = IslandLayoutEngine.artworkSlot(for: music, metrics: metrics),
+              let waveform = IslandLayoutEngine.waveformSlot(for: music, metrics: metrics) else { return nil }
+        let extraWidth = IslandLayoutEngine.layout(for: presentation, metrics: metrics).size.width
+            - IslandLayoutEngine.layout(for: music, metrics: metrics).size.width
+        self.artwork = artwork
+        self.waveform = waveform.offsetBy(dx: extraWidth, dy: 0)
+    }
+}
+
 /// Bir medya katmanının yuvası: konum/boyut yayları + görünürlük (islandReveal).
-private struct SlotItem {
+struct SlotItem {
     var x = Spring(0), y = Spring(0), w = Spring(0), h = Spring(0), r = Spring(0)
     var progress = Spring(0)
     var hasSlot = false
@@ -118,7 +141,8 @@ private struct SlotItem {
             || x.isActive || y.isActive || w.isActive || h.isActive || r.isActive
     }
 
-    mutating func retarget(rect: CGRect?, radius: CGFloat, spec: SpringSpec?, style: MotionStyle) {
+    mutating func retarget(rect: CGRect?, radius: CGFloat, spec: SpringSpec?, style: MotionStyle,
+                           departure: (rect: CGRect, radius: CGFloat)? = nil) {
         guard let rect else {
             if hasSlot {
                 hasSlot = false
@@ -127,12 +151,22 @@ private struct SlotItem {
             return
         }
         if !hasSlot {
-            // Yeni görünüm: hedef konumda belirir (önceki yerinden kaymaz).
-            x.set(rect.minX); y.set(rect.minY); w.set(rect.width); h.set(rect.height); r.set(radius)
-            progress.set(0)
-            progress.animate(to: 1, spec: AppMotion.contentIn(style))
-            hasSlot = true
-            return
+            if let departure, spec != nil {
+                // Preserve an in-flight layer on fast retargets. Otherwise
+                // introduce it along Music's exit path, never at the endpoint.
+                if progress.value <= 0.001 {
+                    setGeometry(departure.rect, radius: departure.radius)
+                    progress.set(0)
+                }
+                progress.animate(to: 1, spec: AppMotion.contentOut(style))
+                hasSlot = true
+            } else {
+                setGeometry(rect, radius: radius)
+                progress.set(0)
+                progress.animate(to: 1, spec: AppMotion.contentIn(style))
+                hasSlot = true
+                return
+            }
         }
         if let spec {
             x.animate(to: rect.minX, spec: spec); y.animate(to: rect.minY, spec: spec)
@@ -140,8 +174,12 @@ private struct SlotItem {
             r.animate(to: radius, spec: spec)
         } else if w.target != rect.width || h.target != rect.height || x.target != rect.minX
                     || y.target != rect.minY || r.target != radius {
-            x.set(rect.minX); y.set(rect.minY); w.set(rect.width); h.set(rect.height); r.set(radius)
+            setGeometry(rect, radius: radius)
         }
+    }
+
+    private mutating func setGeometry(_ rect: CGRect, radius: CGFloat) {
+        x.set(rect.minX); y.set(rect.minY); w.set(rect.width); h.set(rect.height); r.set(radius)
     }
 
     mutating func step(_ dt: Double) -> Bool {

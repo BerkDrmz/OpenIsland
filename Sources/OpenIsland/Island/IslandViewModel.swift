@@ -19,9 +19,7 @@ final class IslandViewModel {
     private(set) var hud: HUDPayload?
     private(set) var notice: IslandNotice?
     private(set) var isPinned = false
-    /// Visual-only close choreography may distinguish a completed hover
-    /// grace period from explicit dismissal. The input model still goes idle.
-    @ObservationIgnored private(set) var closedToIdleOnHoverExit = false
+    @ObservationIgnored private(set) var isHoverCollapse = false
     private(set) var isRelaxing = false
     /// Pil tasarrufu etkin (Düşük Güç Modu / ısınma): müzik nabzı sakin formda sabit kalır.
     var energySaving = false
@@ -119,9 +117,9 @@ final class IslandViewModel {
         let newPresentation = next.presentation
         if newPresentation != presentation {
             if case .timerFired(.collapseGrace, _) = event {
-                closedToIdleOnHoverExit = presentation.isExpanded && newPresentation == .idle
+                isHoverCollapse = presentation.isExpanded && !newPresentation.isExpanded
             } else {
-                closedToIdleOnHoverExit = false
+                isHoverCollapse = false
             }
         }
         let newLayout = IslandLayoutEngine.layout(for: newPresentation, metrics: metrics)
