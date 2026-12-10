@@ -85,8 +85,13 @@ private final class CountingSymbolDescriptionImage: NSImage {
         art.image = NSImage(size: NSSize(width: 24, height: 24))
         let hiddenGlyph = placeholderGlyph.image
         for size in 25...120 {
-            art.frame.size = NSSize(width: size, height: size)
-            art.cornerRadius = CGFloat(size) / 5
+            let frame = NSRect(x: 1, y: 2, width: size, height: size)
+            let radius = CGFloat(size) / 5
+            art.setGeometry(frame: frame, cornerRadius: radius)
+            let coverLayers = art.layer?.sublayers?.filter { type(of: $0) == CALayer.self && $0.masksToBounds } ?? []
+            check(art.frame == frame && coverLayers.count >= 2
+                  && coverLayers.allSatisfy { $0.frame == art.bounds && $0.cornerRadius == radius },
+                  "cover geometry or radius diverged when updated together")
         }
         check(placeholderGlyph.isHidden && placeholderGlyph.image === hiddenGlyph,
               "artwork morph rebuilt the fully hidden placeholder")

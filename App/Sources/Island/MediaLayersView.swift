@@ -106,8 +106,15 @@ final class MediaLayersView: FlippedView {
 
     func apply(surfaceWidth: CGFloat, canvasWidth: CGFloat, topInset: CGFloat) {
         let offset = CGPoint(x: (canvasWidth - surfaceWidth) / 2, y: topInset)
-        artworkItem.apply(to: artwork, offset: offset) { [artwork] radius in artwork.cornerRadius = radius }
-        waveformItem.apply(to: waveform, offset: offset, radius: nil)
+        if let pose = artworkItem.visiblePose(offset: offset) {
+            artwork.setGeometry(frame: pose.frame, cornerRadius: artworkItem.r.value)
+            if let layer = artwork.layer, layer.opacity != Float(pose.opacity) { layer.opacity = Float(pose.opacity) }
+            RevealBlur.apply(radius: artworkItem.hasSlot ? (1 - pose.opacity) * 6 : 0, to: artwork.layer)
+            if artwork.isHidden { artwork.isHidden = false }
+        } else if !artwork.isHidden {
+            artwork.isHidden = true
+        }
+        waveformItem.apply(to: waveform, offset: offset)
     }
 }
 
@@ -187,16 +194,22 @@ struct SlotItem {
         return x.isActive || y.isActive || w.isActive || h.isActive || r.isActive || progress.isActive
     }
 
-    @MainActor func apply(to view: NSView, offset: CGPoint, radius: ((CGFloat) -> Void)?) {
+    func visiblePose(offset: CGPoint) -> (frame: CGRect, opacity: CGFloat)? {
         let p = max(0, min(1, progress.value))
-        let hidden = p <= 0.001
-        if view.isHidden != hidden { view.isHidden = hidden }
-        guard !hidden else { return } // görünmeyen katmana yazılmaz
-        let frame = CGRect(x: offset.x + x.value, y: offset.y + y.value, width: max(w.value, 0), height: max(h.value, 0))
-        if view.frame != frame { view.frame = frame }
-        if let layer = view.layer, layer.opacity != Float(p) { layer.opacity = Float(p) }
-        RevealBlur.apply(radius: hasSlot ? (1 - p) * 6 : 0, to: view.layer)
-        radius?(r.value)
+        guard p > 0.001 else { return nil }
+        return (CGRect(x: offset.x + x.value, y: offset.y + y.value,
+                       width: max(w.value, 0), height: max(h.value, 0)), p)
+    }
+
+    @MainActor func apply(to view: NSView, offset: CGPoint) {
+        guard let pose = visiblePose(offset: offset) else {
+            if !view.isHidden { view.isHidden = true }
+            return
+        }
+        if view.frame != pose.frame { view.frame = pose.frame }
+        if let layer = view.layer, layer.opacity != Float(pose.opacity) { layer.opacity = Float(pose.opacity) }
+        RevealBlur.apply(radius: hasSlot ? (1 - pose.opacity) * 6 : 0, to: view.layer)
+        if view.isHidden { view.isHidden = false }
     }
 }
 
@@ -245,11 +258,26 @@ final class ArtworkLayerView: NSView {
     }
 
     /// Doğrudan yerleştirilir (`layout()` yok): `needsLayout` kare başına pencere yerleşim geçişi tetikliyordu.
-    var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { layoutLayers() } } }
-    var shadowColor: NSColor = .clear { didSet { layer?.shadowColor = shadowColor.cgColor } }
-    var shadowOpacity: Float = 0 { didSet { layer?.shadowOpacity = shadowOpacity } }
+    private var cornerRadius: CGFloat = 0
+    var shadowColor: NSColor = .clear {
+        didSet { if shadowColor != oldValue { layer?.shadowColor = shadowColor.cgColor } }
+    }
+    var shadowOpacity: Float = 0 {
+        didSet {
+            guard shadowOpacity != oldValue else { return }
+            if oldValue == 0 && shadowOpacity > 0 { updateShadowPath() }
+            layer?.shadowOpacity = shadowOpacity
+        }
+    }
 
-    override var frame: NSRect { didSet { if frame.size != oldValue.size { layoutLayers() } } }
+    // Both values are sampled from the same spring step. Applying them as a
+    // pair avoids laying out and committing the entire cover twice per frame.
+    func setGeometry(frame targetFrame: CGRect, cornerRadius targetRadius: CGFloat) {
+        let changed = frame.size != targetFrame.size || cornerRadius != targetRadius
+        cornerRadius = targetRadius
+        if frame != targetFrame { frame = targetFrame }
+        if changed { layoutLayers() }
+    }
 
     private func layoutLayers() {
         CATransaction.begin()
@@ -258,11 +286,17 @@ final class ArtworkLayerView: NSView {
             l.frame = bounds
             l.cornerRadius = cornerRadius
         }
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+        // Compact/closing artwork has no shadow. Recreate its path only
+        // when the shadow is actually used, including on the next opening.
+        if shadowOpacity > 0 { updateShadowPath() }
         // A real album image covers this glyph. Do not recreate/rasterize the
         // hidden placeholder at every step of the artwork's size/radius spring.
         if image == nil { layoutPlaceholder() }
         CATransaction.commit()
+    }
+
+    private func updateShadowPath() {
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
     }
 
     private func layoutPlaceholder() {
