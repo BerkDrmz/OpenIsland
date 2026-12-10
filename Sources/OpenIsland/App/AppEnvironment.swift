@@ -11,7 +11,7 @@ final class AppEnvironment {
     let maintenance = MaintenanceController()
     let permissions = PermissionsCenter()
     let screens = ScreenManager()
-    let media = MediaController()
+    let media: MediaController
     let shelf = ShelfStore()
     let hud = HUDController()
     let mirror: CameraMirror
@@ -41,7 +41,8 @@ final class AppEnvironment {
     /// (AppKit'ten açmanın desteklenen yolu `openSettings` eylemidir).
     var settingsAction: (() -> Void)?
 
-    init(mirror: CameraMirror? = nil) {
+    init(mirror: CameraMirror? = nil, media: MediaController = MediaController()) {
+        self.media = media
         self.mirror = mirror ?? CameraMirror()
         calendar = CalendarService(provider: eventStore)
         reminders = RemindersService(provider: eventStore)
@@ -53,7 +54,7 @@ final class AppEnvironment {
             guard let self else { return }
             self.permissions.resolve(.screenCapture, reminders: self.reminders, calendar: self.calendar)
         }
-        permissions.onStateChange = { [weak clipboard, weak media, weak quitOnClose, weak dockPreviews, weak preferences] kind, state in
+        permissions.onStateChange = { [weak clipboard, weak media = self.media, weak quitOnClose, weak dockPreviews, weak preferences] kind, state in
             if kind == .accessibility {
                 clipboard?.setShortcutMonitoring(state == .granted)
                 quitOnClose?.configure(enabled: preferences?.quitOnLastWindowClose == true)

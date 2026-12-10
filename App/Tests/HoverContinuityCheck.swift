@@ -52,6 +52,10 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
     private func run() async {
         // All-tab checks may visit Mirror, but must never open a real camera
         // or prompt for system permissions.
+        if CommandLine.arguments.last == "--routed" {
+            await verifyRoutedMotion()
+            exit(failures.isEmpty ? 0 : 1)
+        }
         let env = AppEnvironment(mirror: CameraMirror(readAuthorization: { .denied }, requestAuthorization: { _ in
             preconditionFailure("Camera permission requested by an isolated animation check")
         }))
@@ -167,6 +171,125 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
         print("\(checks) checks, \(failures.count) failures")
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    /// AppKit/WindowServer must deliver the input. Unlike the canvas-only
+    /// test, this uses the production window controller, tracking areas and
+    /// both media sublayers. Runs only when a separate window can be verified.
+    private func verifyRoutedMotion() async {
+        guard CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess(),
+              let screen = NSScreen.screens.first,
+              let origin = CGEvent(source: nil)?.location else { exit(78) }
+        let fixture = MotionMediaSource()
+        let env = AppEnvironment(mirror: CameraMirror(readAuthorization: { .denied }, requestAuthorization: { _ in
+            preconditionFailure("Camera permission requested by the hover fixture")
+        }), media: MediaController(testSource: fixture))
+        env.preferences.hapticsEnabled = false
+        env.preferences.hoverPreset = .normal
+        env.system.privateEnabled = false
+        // A synthetic top edge in clear desktop space avoids the installed
+        // island and menubar. The production visual+sensor pair is unchanged.
+        let frame = screen.frame.insetBy(dx: 65, dy: 175)
+        let notch = CGRect(x: frame.midX - 93, y: frame.maxY - 33.5, width: 186, height: 33.5)
+        let described = ScreenManager.describe(screen)
+        let controller = NotchWindowController(screen: NotchScreen(id: described.id, name: "fixture",
+            frame: frame, isBuiltIn: true, notchRect: notch, menuBarHeight: 33.5, backingScale: screen.backingScaleFactor), environment: env)
+        let model = controller.model, canvas = controller.canvas
+        let shape = canvas.subviews.compactMap { $0 as? ShapeView }.first!.shapeLayer
+        env.media.onPlaybackChange = { [weak model] in model?.send(.mediaPlaybackChanged(isPlaying: $0)) }
+        let inside = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.maxY + 14)
+        let outside = CGPoint(x: frame.midX, y: screen.frame.maxY - controller.panel.frame.minY + 45)
+        var last = origin
+        defer {
+            if let current = CGEvent(source: nil)?.location, hypot(current.x-last.x, current.y-last.y) < 3,
+               !CGEventSource.buttonState(.combinedSessionState, button: .left) {
+                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: origin, mouseButton: .left)?.post(tap: .cghidEventTap)
+            }
+            controller.close()
+            env.shutdown()
+        }
+        func move(_ p: CGPoint, entering: Bool) -> Bool {
+            let current = CGEvent(source: nil)?.location ?? .zero
+            guard hypot(current.x-last.x, current.y-last.y) < 3,
+                  CGSessionCopyCurrentDictionary().map({ ($0 as NSDictionary)["CGSSessionScreenIsLocked"] as? Bool != true }) == true,
+                  !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                  !CGEventSource.buttonState(.combinedSessionState, button: .right) else {
+                print("Test input cancelled:", current, last)
+                return false
+            }
+            if entering {
+                let global = CGPoint(x: p.x, y: screen.frame.maxY - p.y)
+                let hit = NSWindow.windowNumber(at: global, belowWindowWithWindowNumber: 0)
+                // WindowServer may report the owned visual even while it is
+                // click-through. Actual hover must still be routed to the sensor.
+                guard hit == controller.sensor.windowNumber || hit == controller.panel.windowNumber else {
+                    print("Test input target unavailable:", hit, controller.sensor.windowNumber, controller.panel.windowNumber)
+                    return false
+                }
+            }
+            guard let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)
+            else { return false }
+            last = p
+            move.post(tap: .cghidEventTap)
+            return true
+        }
+        guard move(outside, entering: false), let (stream, recording) = try? await OutlineRecording.start(controller.panel, alphaOnly: true)
+        else { check(false, "owned WindowServer recording/input unavailable"); return }
+        fixture.publish()
+        let compact = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics)
+        func atCompactBounds() -> Bool {
+            guard let bounds = shape.path?.boundingBoxOfPath else { return false }
+            return abs(bounds.width - compact.size.width) < 0.001 && abs(bounds.height - compact.size.height) < 0.001
+        }
+        _ = await wait(2200) { model.presentation == .compact(.media) && atCompactBounds()
+            && shape.animation(forKey: NativeSurfaceMotion.animationKey) == nil }
+        check(model.presentation == .compact(.media) && env.media.artwork != nil, "playing artwork fixture wasn't delivered")
+        var referenceOpen: SpringSpec?
+        var referenceClose: SpringSpec?
+        for tab in [ExpandedTab.focus] + IslandLayoutEngine.leadingTabOrder + [.focus, .media, .nook] {
+            model.send(.selectTab(tab)) // selection only; pointer events go through WindowServer
+            let style = AppMotion.effectiveStyle(model.motionStyle)
+            let openSpec = AppMotion.morph(from: .compact(.media), to: .expanded(tab), style: style)
+            let closeSpec = AppMotion.morph(from: .expanded(tab), to: .compact(.media), style: style)
+            if tab == .focus { referenceOpen = openSpec; referenceClose = closeSpec }
+            check(openSpec == referenceOpen && closeSpec == referenceClose,
+                  "\(tab): different spring than right-side Focus")
+            let start = CACurrentMediaTime()
+            guard move(inside, entering: true) else { check(false, "pointer moved externally or not over test sensor"); break }
+            let didOpen = await wait(1100) { model.presentation == .expanded(tab)
+                && shape.animation(forKey: NativeSurfaceMotion.animationKey) != nil }
+            check(didOpen, "\(tab): real sensor hover did not open")
+            if didOpen { _ = stallMainQueue() }
+            let openingEnded = await wait(2200) { shape.animation(forKey: NativeSurfaceMotion.animationKey) == nil }
+            check(openingEnded, "\(tab): open did not settle")
+            let leave = CACurrentMediaTime()
+            guard move(outside, entering: false) else { check(false, "pointer moved externally during open"); break }
+            let didClose = await wait(1100) { model.presentation == .compact(.media)
+                && shape.animation(forKey: NativeSurfaceMotion.animationKey) != nil }
+            check(didClose, "\(tab): real panel exit did not close")
+            let closed = await wait(2200) { shape.animation(forKey: NativeSurfaceMotion.animationKey) == nil
+                && atCompactBounds() }
+            check(closed, "\(tab): close did not settle")
+            try? await Task.sleep(for: .milliseconds(50))
+            let target = IslandLayoutEngine.layout(for: .expanded(tab), metrics: model.metrics).size.width
+            func intermediate(_ r: ClosedRange<Double>) -> [Int] {
+                recording.frames.withLock { $0.filter { r.contains($0.time) && Double($0.width) > compact.size.width + 5
+                     && Double($0.width) < target - 12 }.map(\.width) }
+            }
+            let a = intermediate(start...leave), b = intermediate(leave...CACurrentMediaTime())
+            print("Routed clock:", start, leave, CACurrentMediaTime())
+            print("Routed \(tab): open \(a); close \(b)")
+            check(zip(a, a.dropFirst()).contains { $1 > $0 + 2 }, "\(tab): no increasing rendered open frames")
+            check(zip(b, b.dropFirst()).contains { $1 < $0 - 2 }, "\(tab): no decreasing rendered close frames")
+        }
+        try? await stream.stopCapture()
+        print("Routed capture:", recording.frames.withLock { frames -> String in
+            let list = Array(Set(frames.map(\.width))).sorted()
+            return "count=\(frames.count) first=\(frames.first?.time ?? -1) last=\(frames.last?.time ?? -1) widths=\(list)"
+        })
+        let result = try! JSONSerialization.data(withJSONObject: ["checks": checks, "failures": failures], options: [.prettyPrinted, .sortedKeys])
+        try! result.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+        print("\(checks) routed input/media checks, \(failures.count) failures")
     }
 
     private func verifyUniformMotion(model: IslandViewModel, canvas: IslandCanvasView, shape: CAShapeLayer) async {
@@ -328,11 +451,35 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
+private final class MotionMediaSource: MediaSource {
+    let id = "openisland.fixture"
+    let isSystemWide = false
+    var onUpdate: ((NowPlayingInfo?) -> Void)?
+    func start() {}
+    func stop() {}
+    func perform(_ command: MediaCommand) {}
+    func seek(to time: TimeInterval) async -> Bool { false }
+    func publish() {
+        let cover = NSImage(size: CGSize(width: 24, height: 24), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }
+        onUpdate?(NowPlayingInfo(title: "Motion test", artist: "Fixture", album: "", duration: 180, elapsed: 20,
+                                 timestamp: .now, playbackRate: 1, isPlaying: true,
+                                 artworkData: cover.tiffRepresentation, bundleIdentifier: nil))
+    }
+}
+
 private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
     struct Frame: Sendable { let time: Double; let width: Int }
     let frames = OSAllocatedUnfairLock(initialState: [Frame]())
+    private let alphaOnly: Bool
 
-    @MainActor static func start(_ window: NSWindow) async throws -> (SCStream, OutlineRecording) {
+    init(alphaOnly: Bool) { self.alphaOnly = alphaOnly }
+
+    @MainActor static func start(_ window: NSWindow, alphaOnly: Bool = false) async throws -> (SCStream, OutlineRecording) {
         guard CGPreflightScreenCaptureAccess() else { throw CocoaError(.userCancelled) }
         let catalog = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let target = catalog.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
@@ -345,7 +492,7 @@ private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 120)
         let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration, delegate: nil)
-        let recording = OutlineRecording()
+        let recording = OutlineRecording(alphaOnly: alphaOnly)
         try stream.addStreamOutput(recording, type: .screen, sampleHandlerQueue: DispatchQueue(label: "openisland.fixture.outline"))
         try await stream.startCapture()
         return (stream, recording)
@@ -360,12 +507,15 @@ private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
         let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
         guard height > 16, let base = CVPixelBufferGetBaseAddress(image), width >= 200 else { return }
         let row = base.advanced(by: CVPixelBufferGetBytesPerRow(image) * 12).assumingMemoryBound(to: UInt8.self)
-        func background(_ x: Int) -> Bool { let i = x * 4; return row[i] > 150 && row[i + 1] < 90 && row[i + 2] > 150 }
+        func background(_ x: Int) -> Bool {
+            let i = x * 4
+            return alphaOnly ? row[i + 3] < 180 : row[i] > 150 && row[i + 1] < 90 && row[i + 2] > 150
+        }
         guard background(0), background(width - 1) else { return }
         var left = 0, right = width - 1
         while left < width / 2 && background(left) { left += 1 }
         while right > width / 2 && background(right) { right -= 1 }
-        let time = sampleBuffer.presentationTimeStamp.seconds
+        let time = alphaOnly ? CACurrentMediaTime() : sampleBuffer.presentationTimeStamp.seconds
         guard time.isFinite else { return }
         let frame = Frame(time: time, width: right - left + 1)
         frames.withLock { $0.append(frame) }

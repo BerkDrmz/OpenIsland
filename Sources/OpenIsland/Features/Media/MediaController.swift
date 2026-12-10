@@ -34,6 +34,16 @@ final class MediaController {
 
     var isPlaying: Bool { nowPlaying?.isPlaying ?? false }
 
+    /// Deterministic media sources for isolated UI fixtures; does not start
+    /// or command a real player.
+    convenience init(testSource: MediaSource) {
+        self.init()
+        sources = [testSource]
+        testSource.onUpdate = { [weak self, id = testSource.id] info in self?.receive(info, from: id) }
+    }
+
+    init() {}
+
     func start() {
         guard sources.isEmpty else { return }
         if let paths = MediaRemoteAdapterSource.bundledPaths() {

@@ -292,12 +292,12 @@ final class IslandCanvasView: NSView {
         surfaceLayout = layout
         surfacePresentation = presentation
         let style = AppMotion.effectiveStyle(model.motionStyle)
-        media.retarget(presentation: presentation, metrics: model.metrics, spec: spec, style: style)
         nativeSurface?.update(canvasWidth: bounds.width, style: model.metrics.style)
         let start = CACurrentMediaTime()
         if nativeSurface?.ownsPath == true { synchronizeNativeGeometry(at: start) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        media.retarget(presentation: presentation, metrics: model.metrics, spec: spec, style: style, at: start)
         nativeSurface?.morph(to: .init(width: layout.size.width, height: layout.size.height,
                                      topRadius: layout.topCornerRadius, bottomRadius: layout.bottomCornerRadius,
                                      topInset: layout.topInset), spec: spec, at: start)
@@ -432,11 +432,12 @@ final class IslandCanvasView: NSView {
     }
 
     private func tick(_ dt: Double) -> Bool {
-        let logging = FrameDriver.isLogging, t0 = logging ? CACurrentMediaTime() : 0
+        let now = CACurrentMediaTime()
+        let logging = FrameDriver.isLogging, t0 = logging ? now : 0
         if nativeSurface?.ownsPath == true {
             // The media/slot fallback still needs a client tick, but its
             // geometry must describe the same surface the compositor shows.
-            synchronizeNativeGeometry()
+            synchronizeNativeGeometry(at: now)
         } else {
             width.step(dt); height.step(dt); topRadius.step(dt); bottomRadius.step(dt); topInset.step(dt)
         }
@@ -444,7 +445,7 @@ final class IslandCanvasView: NSView {
             || topInset.isActive
         for slot in slots { surface = slot.step(dt) || surface }
         let t1 = logging ? CACurrentMediaTime() : 0
-        let mediaActive = media.step(dt)
+        let mediaActive = media.advance(to: now)
         let t2 = logging ? CACurrentMediaTime() : 0
         let finished = slots.filter { $0.isRemoving && $0.isFinished }
         for slot in finished {

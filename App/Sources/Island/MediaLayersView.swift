@@ -16,9 +16,12 @@ final class MediaLayersView: FlippedView {
     private var presentation: IslandPresentation = .idle
     private var metrics: NotchMetrics?
     private var style: MotionStyle = .expressive
+    // Layout springs and the native shell share a wall clock. A late display
+    // callback must not leave the artwork on a different step from its mask.
+    private var stamp = CACurrentMediaTime()
     var onNeedsClientFrames: (@MainActor () -> Void)?
     var requiresClientFrames: Bool {
-        mediaController.nowPlaying != nil || artworkItem.needsClientFrames || waveformItem.needsClientFrames
+        artworkItem.needsClientFrames || waveformItem.needsClientFrames
     }
 
     init(media: MediaController, preferences: Preferences, model: IslandViewModel) {
@@ -75,7 +78,9 @@ final class MediaLayersView: FlippedView {
     }
 
     /// Yeni sunuma göre yuvaları hedefler. `spec` nil ise yalnız görünürlük/veri güncellenir.
-    func retarget(presentation: IslandPresentation, metrics: NotchMetrics, spec: SpringSpec?, style: MotionStyle? = nil) {
+    func retarget(presentation: IslandPresentation, metrics: NotchMetrics, spec: SpringSpec?, style: MotionStyle? = nil,
+                  at time: CFTimeInterval = CACurrentMediaTime()) {
+        _ = advance(to: time)
         self.presentation = presentation
         self.metrics = metrics
         let hasMedia = mediaController.nowPlaying != nil
@@ -88,7 +93,9 @@ final class MediaLayersView: FlippedView {
         refreshMedia()
     }
 
-    func step(_ dt: Double) -> Bool {
+    func advance(to time: CFTimeInterval) -> Bool {
+        let dt = max(0, time - stamp)
+        stamp = max(stamp, time)
         let a = artworkItem.step(dt)
         let w = waveformItem.step(dt)
         return a || w
@@ -131,7 +138,8 @@ private struct SlotItem {
             x.animate(to: rect.minX, spec: spec); y.animate(to: rect.minY, spec: spec)
             w.animate(to: rect.width, spec: spec); h.animate(to: rect.height, spec: spec)
             r.animate(to: radius, spec: spec)
-        } else if w.target != rect.width || x.target != rect.minX {
+        } else if w.target != rect.width || h.target != rect.height || x.target != rect.minX
+                    || y.target != rect.minY || r.target != radius {
             x.set(rect.minX); y.set(rect.minY); w.set(rect.width); h.set(rect.height); r.set(radius)
         }
     }
