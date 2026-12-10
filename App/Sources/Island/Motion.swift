@@ -33,13 +33,39 @@ enum AppMotion {
     static let livelyResize = SpringSpec(response: 0.26, damping: 0.95)
     static let naturalResize = SpringSpec(response: 0.28, damping: 0.95)
 
+    // Shelf without a drag and every other normal tab use this same shell
+    // motion. A drop target shares the spring, not the content or input state.
+    static func panelOpening(_ style: MotionStyle) -> SpringSpec {
+        switch style {
+        case .expressive: livelyExpand
+        case .natural: expand
+        case .reduced: reduced
+        }
+    }
+
+    static func panelClosing(_ style: MotionStyle) -> SpringSpec {
+        switch style {
+        case .expressive: livelyCollapse
+        case .natural: collapse
+        case .reduced: reduced
+        }
+    }
+
+    static func tabFade(_ style: MotionStyle) -> (enter: Double, leave: Double) {
+        switch style {
+        case .expressive: (0.12, 0.08)
+        case .natural: (0.15, 0.10)
+        case .reduced: (0.10, 0.06)
+        }
+    }
+
     static func morph(from old: IslandPresentation, to new: IslandPresentation, style: MotionStyle) -> SpringSpec {
         if style == .reduced { return reduced }
         let lively = style == .expressive
         switch (old, new) {
         case (.expanded, .expanded): return resize(style: style)
-        case (_, .expanded), (_, .dropTarget): return lively ? livelyExpand : expand
-        case (.expanded, _), (.dropTarget, _): return lively ? livelyCollapse : collapse
+        case (_, .expanded), (_, .dropTarget): return panelOpening(style)
+        case (.expanded, _), (.dropTarget, _): return panelClosing(style)
         case (_, .hud), (.hud, _): return hud
         case (_, .notice): return lively ? livelyNotice : notice
         case (.notice, _): return lively ? livelyCollapse : collapse

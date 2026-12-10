@@ -28,7 +28,6 @@ final class IslandCanvasView: NSView {
     private var lastMotionStyle: MotionStyle
     private var surfaceLayout: IslandLayout
     private var width: Spring, height: Spring, topRadius: Spring, bottomRadius: Spring, topInset: Spring
-    private var relax = Spring(1)
     /// A bounded CA trajectory owns only the surface/mask. All native views,
     /// input, panel lifecycle and media ownership stay unchanged.
     private lazy var nativeSurface: NativeSurfaceMotion? = {
@@ -37,7 +36,7 @@ final class IslandCanvasView: NSView {
         guard ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_SURFACE_CLIENT"] != "1" else { return nil }
         let motion = NativeSurfaceMotion(surface: surfaceView.shapeLayer, mask: maskLayer,
             pose: .init(width: width.value, height: height.value, topRadius: topRadius.value,
-                        bottomRadius: bottomRadius.value, topInset: topInset.value, scale: relax.value),
+                        bottomRadius: bottomRadius.value, topInset: topInset.value),
             canvasWidth: bounds.width, style: model.metrics.style)
         motion.onSettled = { [weak self] in self?.compositorDidSettle() }
         return motion
@@ -157,14 +156,10 @@ final class IslandCanvasView: NSView {
     private func observeModel() {
         withObservationTracking {
             _ = model.presentation; _ = model.layout; _ = model.hud; _ = model.notice
-            _ = model.isPinned; _ = model.isRelaxing; _ = model.metrics; _ = model.nativeDropZone; _ = model.motionStyle
+            _ = model.isPinned; _ = model.metrics; _ = model.nativeDropZone; _ = model.motionStyle
         } onChange: { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.modelDidChange() } }
         }
-    }
-
-    private static func usesSingleHoverTransition(_ configuration: IslandConfiguration) -> Bool {
-        configuration.expandsOnHover && configuration.hoverExpandDelay <= 0.12
     }
 
     private func modelDidChange() {
@@ -186,12 +181,11 @@ final class IslandCanvasView: NSView {
         } else if !model.machine.context.isFileDragActive {
             dropZone = nil
         }
-        // A fast hover still uses just one spring, but only after hover
-        // confirmation. Starting a full-width outline during peek races the
-        // panel's first draw and makes a cancelled hover visibly jump.
+        // All hover delays use the same one-piece opening as Shelf. The
+        // configured delay still gates opening; a click-only peek is intact.
         if case .peek(let activity) = model.presentation, !displayedPresentation.isExpanded,
            model.hud == nil, model.notice == nil,
-           Self.usesSingleHoverTransition(model.machine.configuration),
+           model.machine.configuration.expandsOnHover,
            surfacePresentation == (activity.map(IslandPresentation.compact) ?? .idle) {
             return
         }
@@ -199,8 +193,9 @@ final class IslandCanvasView: NSView {
         if FrameDriver.isLogging {
             FrameDriver.note("model \(model.presentation) \(Int(model.layout.size.width))x\(Int(model.layout.size.height)) pinned=\(model.isPinned) relax=\(model.isRelaxing) hud=\(model.hud != nil) notice=\(model.notice != nil) content=\(model.metrics.content) hovering=\(model.machine.context.isHovering)")
         }
-        let closing = surfacePresentation.isExpanded && !target.presentation.isExpanded
-        let outgoing = closing ? slots.last { $0.isExpanded && !$0.isRemoving } : nil
+        let exitingShell = surfacePresentation.isExpanded || surfacePresentation == .dropTarget
+        let closing = exitingShell && !target.presentation.isExpanded && target.presentation != .dropTarget
+        let outgoing = closing ? slots.last { $0.key.usesPanelReveal && !$0.isRemoving } : nil
         let readyOpening = closing ? nil : morph(toLayout: target.layout, presentation: target.presentation)
         if model.presentation != displayedPresentation || model.presentation.expandedTab != displayedTab {
             let t0 = CACurrentMediaTime()
@@ -229,13 +224,8 @@ final class IslandCanvasView: NSView {
                          closing: outgoing)
             if nativeSurface?.ownsPath == true { CATransaction.flush() }
         }
-        let relaxTarget = model.isRelaxing ? Double(AppMotion.relaxScale) : 1
-        if relax.target != relaxTarget {
-            let spec = style == .reduced ? AppMotion.reduced : AppMotion.relax
-            nativeSurface?.relax(to: relaxTarget, spec: spec)
-            relax.animate(to: relaxTarget, spec: spec)
-            driveSurfaceMotion()
-        }
+        // The model keeps its pointer-exit grace. It no longer sends a
+        // separate visual shrink before the same close used by the file target.
     }
 
     // MARK: - Yüzey morph'u (IslandRootView.morph ile aynı mantık)
@@ -258,7 +248,9 @@ final class IslandCanvasView: NSView {
         // but only while its host is still attached. A new host keeps its first
         // presented-frame preparation, so no cold texture draw interrupts motion.
         let contentIsDrawn = spareExpanded?.hasBeenShown == true || slots.contains { $0.isExpanded && $0.isRemoving }
-        if presentation.isExpanded && !surfacePresentation.isExpanded {
+        let startsExpanded = presentation.isExpanded && !surfacePresentation.isExpanded
+        let startsDrop = presentation == .dropTarget && surfacePresentation != .dropTarget
+        if startsExpanded || startsDrop {
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.model.presentation == presentation, self.model.layout == layout else { return }
                 self.pendingOpening = nil
@@ -273,7 +265,7 @@ final class IslandCanvasView: NSView {
             return DispatchWorkItem { [weak self] in
                 guard let self, !work.isCancelled else { return }
                 self.layoutSubtreeIfNeeded()
-                if contentIsDrawn || self.window?.isVisible != true {
+                if startsDrop || contentIsDrawn || self.window?.isVisible != true {
                     work.perform()
                 } else {
                     CATransaction.flush()
@@ -289,6 +281,7 @@ final class IslandCanvasView: NSView {
     private func applySurface(layout: IslandLayout, presentation: IslandPresentation, spec: SpringSpec,
                               closing outgoing: ContentSlot? = nil) {
         let wasExpanded = surfacePresentation.isExpanded
+        let wasDropTarget = surfacePresentation == .dropTarget
         if surfaceLayout != layout || surfacePresentation != presentation { surfaceTransitionFrom = surfacePresentation }
         surfaceLayout = layout
         surfacePresentation = presentation
@@ -297,21 +290,19 @@ final class IslandCanvasView: NSView {
         nativeSurface?.update(canvasWidth: bounds.width, style: model.metrics.style)
         let start = CACurrentMediaTime()
         if nativeSurface?.ownsPath == true { synchronizeNativeGeometry(at: start) }
-        let scale = Double(model.isRelaxing ? AppMotion.relaxScale : 1)
-        let relaxSpec = relax.target == scale ? nil : (style == .reduced ? AppMotion.reduced : AppMotion.relax)
-        if let relaxSpec { relax.animate(to: scale, spec: relaxSpec) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         nativeSurface?.morph(to: .init(width: layout.size.width, height: layout.size.height,
                                      topRadius: layout.topCornerRadius, bottomRadius: layout.bottomCornerRadius,
-                                     topInset: layout.topInset, scale: scale), spec: spec, relaxSpec: relaxSpec, at: start)
+                                     topInset: layout.topInset), spec: spec, at: start)
         width.animate(to: layout.size.width, spec: spec)
         height.animate(to: layout.size.height, spec: spec)
         topRadius.animate(to: layout.topCornerRadius, spec: spec)
         bottomRadius.animate(to: layout.bottomCornerRadius, spec: spec)
         topInset.animate(to: layout.topInset, spec: spec)
-        if !wasExpanded && presentation.isExpanded {
-            slots.first { $0.isExpanded && !$0.isRemoving }?.setVisible(true, spec: AppMotion.contentIn(style), at: start)
+        if (!wasExpanded && presentation.isExpanded) || (!wasDropTarget && presentation == .dropTarget) {
+            let key: ContentKey = presentation.isExpanded ? .expanded : .dropTarget
+            slots.first { $0.key == key && !$0.isRemoving }?.setVisible(true, spec: AppMotion.contentIn(style), at: start)
         }
         outgoing?.remove(spec: AppMotion.contentOut(style), at: start)
         CATransaction.commit()
@@ -349,7 +340,9 @@ final class IslandCanvasView: NSView {
             if !slots.isEmpty && outgoing == nil { driveSurfaceMotion() }
             return
         }
-        let slot = ContentSlot(key: key, view: view, blurs: style != .reduced && !key.isExpanded)
+        // Expanded panels, the file target, and their compact resting wings
+        // fade with CA opacity. No per-frame Gaussian pass over these views.
+        let slot = ContentSlot(key: key, view: view, blurs: style != .reduced && !key.usesLightweightReveal)
         slot.onRemovalFinished = { [weak self] in
             guard let self, self.compositorOnlyMotion else { return }
             // The host must leave hit-testing/focus at its fade's end, not at
@@ -377,9 +370,10 @@ final class IslandCanvasView: NSView {
             contentView.addSubview(view, positioned: .below, relativeTo: media)
         }
         spare?.activate()
-        if key.isExpanded {
-            // Yüzey hazırlanıp hareket etmeye başlayınca belirir (surfacePresentation genişlediğinde).
-            slot.begin(visible: surfacePresentation.isExpanded, animated: false, spec: nil)
+        if key.usesPanelReveal {
+            // Incoming content starts with its shell, not during construction.
+            let visible = key.isExpanded ? surfacePresentation.isExpanded : surfacePresentation == .dropTarget
+            slot.begin(visible: visible, animated: false, spec: nil)
         } else {
             slot.begin(visible: true, animated: animated, spec: AppMotion.contentIn(style))
         }
@@ -399,7 +393,7 @@ final class IslandCanvasView: NSView {
             && native?.ownsPath == true && window?.isVisible == true
             && model.metrics.style == .notch && topInset.value == topInset.target
             && overlay == nil && !media.requiresClientFrames
-            && slots.allSatisfy { $0.isExpanded && (!$0.isRemoving || $0.revealDeadline <= (native?.completionDeadline ?? 0)) }
+            && slots.allSatisfy { $0.nativeOpacity && $0.revealDeadline <= (native?.completionDeadline ?? 0) }
         if canOffload || previous { synchronizeNativeGeometry() }
         compositorOnlyMotion = canOffload
         if canOffload {
@@ -414,7 +408,7 @@ final class IslandCanvasView: NSView {
     private func synchronizeNativeGeometry(at time: CFTimeInterval = CACurrentMediaTime()) {
         guard let state = nativeSurface?.snapshot(at: time) else { return }
         width = state.width; height = state.height; topRadius = state.topRadius
-        bottomRadius = state.bottomRadius; topInset = state.topInset; relax = state.scale
+        bottomRadius = state.bottomRadius; topInset = state.topInset
     }
 
     private func compositorDidSettle() {
@@ -433,10 +427,10 @@ final class IslandCanvasView: NSView {
             // geometry must describe the same surface the compositor shows.
             synchronizeNativeGeometry()
         } else {
-            width.step(dt); height.step(dt); topRadius.step(dt); bottomRadius.step(dt); topInset.step(dt); relax.step(dt)
+            width.step(dt); height.step(dt); topRadius.step(dt); bottomRadius.step(dt); topInset.step(dt)
         }
         var surface = width.isActive || height.isActive || topRadius.isActive || bottomRadius.isActive
-            || topInset.isActive || relax.isActive
+            || topInset.isActive
         for slot in slots { surface = slot.step(dt) || surface }
         let t1 = logging ? CACurrentMediaTime() : 0
         let mediaActive = media.step(dt)
@@ -498,28 +492,25 @@ final class IslandCanvasView: NSView {
         let canvas = bounds.size
         let inset = topInset.value
         let surfaceSize = CGSize(width: width.value, height: height.value)
-        // Gevşeme (SwiftUI `scaleEffect(anchor: .top)`): yalnız yüzey şekli ve içerik maskesi tuvalin üst ortasına sabit
-        // küçülür. Önceden kök katmana `sublayerTransform` uygulanıyordu; ölçek her karede değişince AppKit bütün
-        // panellerdeki simge/resim görünümlerini her karede yeniden çiziyordu (kapanışta ~0,55 sn boyunca karede 34+
-        // görüntü; gerçek veriyle kare hazırlığı 22–39 ms, kapanışta kare atlama — 2 Kasım, Instruments + çizim sayacı).
-        // İçerik ölçeklenmez; aynı maskeyle kırpıldığı için %0,6'lık fark görünmez.
-        let s = CGFloat(relax.value)
-        let shape = IslandShape(style: metrics.style, topRadius: topRadius.value * s, bottomRadius: bottomRadius.value * s)
-        let rect = CGRect(x: canvas.width / 2 - surfaceSize.width * s / 2, y: inset * s,
-                          width: surfaceSize.width * s, height: surfaceSize.height * s)
+        let rect = CGRect(x: (canvas.width - surfaceSize.width) / 2, y: inset,
+                          width: surfaceSize.width, height: surfaceSize.height)
         if FrameDriver.isLogging { FrameDriver.note(String(format: "geo w=%.2f h=%.2f", surfaceSize.width, surfaceSize.height)) }
         // SwiftUI yolu y-aşağı koordinatta üretir; görünüm de çevrilmiş (flipped).
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Yalnız değişince yazılır: aynı yolu yeniden atamak bile katmanı kirletir; maske yolu değişince maskelenen
         // bütün içerik pencere sunucusunda ekran dışında yeniden birleştirilir.
-        let shapeKey: [CGFloat] = [rect.minX, rect.minY, rect.width, rect.height, CGFloat(topRadius.value) * s, CGFloat(bottomRadius.value) * s, metrics.style == .notch ? 1 : 0]
         nativeSurface?.update(canvasWidth: canvas.width, style: metrics.style)
-        if nativeSurface?.ownsPath != true, shapeKey != lastShapeKey {
-            lastShapeKey = shapeKey
-            let path = shape.path(in: rect).cgPath
-            surfaceView.shapeLayer.path = path
-            maskLayer.path = path
+        if nativeSurface?.ownsPath != true {
+            let shapeKey: [CGFloat] = [rect.minX, rect.minY, rect.width, rect.height,
+                                      topRadius.value, bottomRadius.value, metrics.style == .notch ? 1 : 0]
+            if shapeKey != lastShapeKey {
+                lastShapeKey = shapeKey
+                let path = IslandShape(style: metrics.style, topRadius: topRadius.value,
+                                       bottomRadius: bottomRadius.value).path(in: rect).cgPath
+                surfaceView.shapeLayer.path = path
+                maskLayer.path = path
+            }
         }
         if let root = layer, !CATransform3DIsIdentity(root.sublayerTransform) { root.sublayerTransform = CATransform3DIdentity }
         if logging { marks.append(CACurrentMediaTime()) }
@@ -570,6 +561,13 @@ enum ContentKey: Equatable {
     }
 
     var isExpanded: Bool { self == .expanded }
+
+    var usesPanelReveal: Bool { isExpanded || self == .dropTarget }
+
+    var usesLightweightReveal: Bool {
+        if case .compact = self { return true }
+        return usesPanelReveal
+    }
 }
 
 /// Durum içeriği görünümlerinin ortak arayüzü.
@@ -590,7 +588,7 @@ final class ContentSlot {
     let blurs: Bool
     private var progress = Spring(0)
     private var progressStamp = CACurrentMediaTime()
-    private let nativeOpacity: Bool
+    let nativeOpacity: Bool
     private(set) var revealDeadline: CFTimeInterval = 0
     var onRemovalFinished: (@MainActor () -> Void)?
     private var revealGeneration: UInt64 = 0
@@ -600,7 +598,7 @@ final class ContentSlot {
         self.key = key
         self.view = view
         self.blurs = blurs
-        nativeOpacity = key.isExpanded && !blurs
+        nativeOpacity = key.usesLightweightReveal && !blurs
             && ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_SURFACE_CLIENT"] != "1"
         view.wantsLayer = true
     }
@@ -656,7 +654,7 @@ final class ContentSlot {
     /// compositor continues opening the shell. Logical lifetime stays local.
     private func publishOpacity() {
         guard let layer = view.layer else { return }
-        let floor: Double = isRemoving ? 0 : 0.004
+        let floor: Double = key.usesPanelReveal && !isRemoving ? 0.004 : 0
         func opacity(_ value: Double) -> NSNumber { NSNumber(value: max(floor, min(1, value))) }
         var future = progress
         var values = [opacity(future.value)]

@@ -182,22 +182,33 @@ final class ExpandedContentView: FlippedView, IslandContentView {
 
     private func select(_ tab: ExpandedTab) {
         let style = AppMotion.effectiveStyle(model.motionStyle)
-        let lively = style == .expressive
-        let fadeIn = style == .reduced ? 0.10 : (lively ? 0.12 : 0.15)
-        let fadeOut = style == .reduced ? 0.06 : (lively ? 0.08 : 0.10)
+        let fade = AppMotion.tabFade(style)
         let isFirst = activeTab == nil
-        if let previous = activeTab, let old = panels[previous] {
-            old.fadeOut(duration: fadeOut)
-        }
-        activeTab = tab
+        let previous = activeTab
+        // Build and lay out the new body before starting either fade. Under
+        // rapid retargeting keep at most two bodies in the composite: older
+        // departing panels are already superseded, not new user selections.
         let container = panels[tab] ?? {
             let c = PanelContainer(panel: PanelFactory.make(tab, model: model, environment: environment))
             panels[tab] = c
             addSubview(c, positioned: .below, relativeTo: banner)
             return c
         }()
+        for (key, panel) in panels where key != previous && key != tab && panel.isFadingOut {
+            panel.finishFadeOut()
+        }
+        activeTab = tab
+        // A returning panel can still be fading out; its new layout must not
+        // be skipped by layoutPanel's outgoing-frame guard.
+        container.cancelFadeOut()
         layoutPanel(container, tab: tab)
-        container.fadeIn(duration: isFirst ? 0 : fadeIn)
+        container.layoutSubtreeIfNeeded()
+        CATransaction.begin()
+        if let previous, let old = panels[previous] {
+            old.fadeOut(duration: fade.leave)
+        }
+        container.fadeIn(duration: isFirst ? 0 : fade.enter)
+        CATransaction.commit()
         container.announceLayoutChange()
     }
 
@@ -290,13 +301,26 @@ final class PanelContainer: FlippedView {
     }
 
     func fadeIn(duration: Double) {
-        visibilityGeneration &+= 1
-        hideWork?.cancel(); hideWork = nil
-        isFadingOut = false
+        cancelFadeOut()
         let wasHidden = isHidden
         isHidden = false
         if !isShown { isShown = true; panel.didShow() }
         animateOpacity(to: 1, from: wasHidden ? 0 : nil, duration: duration, timing: .easeOut)
+    }
+
+    func cancelFadeOut() {
+        visibilityGeneration &+= 1
+        hideWork?.cancel(); hideWork = nil
+        isFadingOut = false
+    }
+
+    func finishFadeOut() {
+        guard isFadingOut else { return }
+        cancelFadeOut()
+        isHidden = true
+        layer?.removeAnimation(forKey: "fade")
+        if isShown { isShown = false; panel.didHide() }
+        announceLayoutChange()
     }
 
     /// Görünür panel kümesi değişti: VoiceOver gizlenen panelin öğelerini önbellekte tutmasın (SwiftUI bunu kendiliğinden
@@ -314,34 +338,33 @@ final class PanelContainer: FlippedView {
         visibilityGeneration &+= 1
         let token = visibilityGeneration
         isFadingOut = true
-        animateOpacity(to: 0, from: nil, duration: duration, timing: .easeIn)
+        let remaining = animateOpacity(to: 0, from: nil, duration: duration, timing: .easeIn)
+        guard remaining > 0 else { finishFadeOut(); return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isFadingOut, self.visibilityGeneration == token else { return }
-            self.hideWork = nil
-            self.isHidden = true
-            self.isFadingOut = false
-            if self.isShown { self.isShown = false; self.panel.didHide() }
-            self.announceLayoutChange()
+            self.finishFadeOut()
         }
         hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
     }
 
-    private func animateOpacity(to target: Float, from start: Float?, duration: Double, timing: CAMediaTimingFunctionName) {
-        guard let layer else { return }
+    @discardableResult
+    private func animateOpacity(to target: Float, from start: Float?, duration: Double, timing: CAMediaTimingFunctionName) -> Double {
+        guard let layer else { return 0 }
         let current = start ?? layer.presentation()?.opacity ?? layer.opacity
         CATransaction.begin()
         defer { CATransaction.commit() }
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "fade")
         layer.opacity = target
-        guard duration > 0, current != target else { return }
+        guard duration > 0, current != target else { return 0 }
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = current
         animation.toValue = target
         animation.duration = duration * Double(abs(target - current))
         animation.timingFunction = CAMediaTimingFunction(name: timing)
         layer.add(animation, forKey: "fade")
+        return animation.duration
     }
 }
 

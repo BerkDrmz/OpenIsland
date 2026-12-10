@@ -50,7 +50,11 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
     }
 
     private func run() async {
-        let env = AppEnvironment()
+        // All-tab checks may visit Mirror, but must never open a real camera
+        // or prompt for system permissions.
+        let env = AppEnvironment(mirror: CameraMirror(readAuthorization: { .denied }, requestAuthorization: { _ in
+            preconditionFailure("Camera permission requested by an isolated animation check")
+        }))
         env.system.privateEnabled = false
         let metrics = NotchMetrics(notchSize: CGSize(width: 186, height: 33.5), style: .notch)
         let model = IslandViewModel(metrics: metrics, configuration: IslandConfiguration(hoverExpandDelay: 0.10),
@@ -71,6 +75,12 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         canvas.layoutSubtreeIfNeeded()
         let shape = canvas.subviews.compactMap { $0 as? ShapeView }.first!.shapeLayer
         let park = shape.path!.boundingBoxOfPath
+        if CommandLine.arguments.last == "--uniform" {
+            await verifyUniformMotion(model: model, canvas: canvas, shape: shape, park: park)
+            window.close()
+            env.shutdown()
+            exit(failures.isEmpty ? 0 : 1)
+        }
         if CommandLine.arguments.last == "--resources" {
             await measureResources(model: model, shape: shape, park: park)
             window.close()
@@ -157,6 +167,77 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
         print("\(checks) checks, \(failures.count) failures")
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    private func verifyUniformMotion(model: IslandViewModel, canvas: IslandCanvasView,
+                                     shape: CAShapeLayer, park: CGRect) async {
+        func pathAnimation() -> CAKeyframeAnimation? {
+            shape.animation(forKey: NativeSurfaceMotion.animationKey) as? CAKeyframeAnimation
+        }
+        func layerAnimation<T: NSView>(for type: T.Type, in view: NSView) -> (CALayer, CAKeyframeAnimation)? {
+            if view is T, let layer = view.layer,
+               let animation = layer.animation(forKey: ContentSlot.revealAnimationKey) as? CAKeyframeAnimation {
+                return (layer, animation)
+            }
+            return view.subviews.lazy.compactMap { layerAnimation(for: type, in: $0) }.first
+        }
+        func compareFade<T: NSView>(_ type: T.Type, _ label: String, to reference: CAKeyframeAnimation?) -> CAKeyframeAnimation? {
+            guard let surface = pathAnimation(), let (layer, fade) = layerAnimation(for: type, in: canvas) else {
+                check(false, "\(label): missing native shell or opacity animation"); return nil
+            }
+            check(abs(shape.convertTime(surface.beginTime, to: nil) - layer.convertTime(fade.beginTime, to: nil)) < 0.000001,
+                  "\(label): shell and content used different clocks")
+            check(layer.filters?.isEmpty != false, "\(label): expensive reveal filter attached")
+            if let reference {
+                check(reference.duration == fade.duration && reference.keyTimes == fade.keyTimes
+                      && (reference.values as? [NSNumber]) == (fade.values as? [NSNumber]),
+                      "\(label): reveal curve differs from the file target")
+            }
+            return fade
+        }
+        for style in MotionStyle.allCases {
+            for tab in ExpandedTab.allCases {
+                check(AppMotion.morph(from: .idle, to: .expanded(tab), style: style)
+                    == AppMotion.morph(from: .idle, to: .dropTarget, style: style), "\(tab) / \(style): open spring mismatch")
+                check(AppMotion.morph(from: .expanded(tab), to: .idle, style: style)
+                    == AppMotion.morph(from: .dropTarget, to: .idle, style: style), "\(tab) / \(style): close spring mismatch")
+            }
+        }
+        model.configure(.init(hoverExpandDelay: 0.25))
+        model.send(.fileDragEntered)
+        _ = await wait(800) { pathAnimation() != nil }
+        let openReference = compareFade(DropZoneContentView.self, "file target open", to: nil)
+        check(canvas.compositorOnlyMotion, "file target opened with an extra client frame loop")
+        _ = await wait(2000) { pathAnimation() == nil }
+        model.send(.fileDragEnded(dropped: false))
+        _ = await wait(800) { pathAnimation() != nil }
+        let closeReference = compareFade(DropZoneContentView.self, "file target close", to: nil)
+        _ = await wait(2000) { pathAnimation() == nil }
+        for tab in ExpandedTab.allCases {
+            model.send(.selectTab(tab))
+            model.send(.pointerEntered)
+            await nextMainTurn {
+                self.check(model.presentation == .peek(nil) && pathAnimation() == nil,
+                           "\(tab): hover preview introduced a separate bounce")
+            }
+            _ = await wait(1700) { model.presentation == .expanded(tab) && pathAnimation() != nil }
+            _ = compareFade(ExpandedContentView.self, "\(tab) open", to: openReference)
+            check(canvas.compositorOnlyMotion, "\(tab): open ran a duplicate canvas frame loop")
+            _ = await wait(2600) { pathAnimation() == nil }
+            model.send(.pointerExited)
+            await nextMainTurn {
+                self.check(model.presentation == .expanded(tab) && pathAnimation() == nil,
+                           "\(tab): a separate shrink started during the pointer-exit grace")
+            }
+            _ = await wait(800) { pathAnimation() != nil }
+            _ = compareFade(ExpandedContentView.self, "\(tab) close", to: closeReference)
+            let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park }
+            check(closed, "\(tab): close did not settle at the notch")
+        }
+        model.cancelPendingEffects()
+        let result = try! JSONSerialization.data(withJSONObject: ["checks": checks, "failures": failures], options: [.prettyPrinted, .sortedKeys])
+        try! result.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+        print("\(checks) uniform-motion checks, \(failures.count) failures")
     }
 
     // No capture, logging, injected stall, or profiler while counting CPU.

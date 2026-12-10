@@ -14,7 +14,7 @@ final class AppEnvironment {
     let media = MediaController()
     let shelf = ShelfStore()
     let hud = HUDController()
-    let mirror = CameraMirror()
+    let mirror: CameraMirror
     let clipboard = ClipboardHistory()
     let colorPicker = ColorPickerService()
     /// İsteğe bağlı bağlantıdan indirme; yalnız kullanıcı basınca çalışır.
@@ -41,7 +41,8 @@ final class AppEnvironment {
     /// (AppKit'ten açmanın desteklenen yolu `openSettings` eylemidir).
     var settingsAction: (() -> Void)?
 
-    init() {
+    init(mirror: CameraMirror? = nil) {
+        self.mirror = mirror ?? CameraMirror()
         calendar = CalendarService(provider: eventStore)
         reminders = RemindersService(provider: eventStore)
         shelf.hold = hold
