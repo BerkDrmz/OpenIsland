@@ -41,6 +41,69 @@ private final class CountingSymbolDescriptionImage: NSImage {
     var failures:[String]=[],checks=0
     func check(_ b:Bool,_ note:String){checks += 1;if !b{failures.append(note);print("FAIL: \(note)")}}
     func applicationDidFinishLaunching(_ n:Notification){Task{await run()}}
+    private func checkWaveform(root: FlippedView) async {
+        root.wantsLayer = true
+        let wave = WaveformRenderer()
+        wave.layer.isGeometryFlipped = true
+        root.layer?.addSublayer(wave.layer)
+        defer { wave.layer.removeFromSuperlayer() }
+        let wrapped = WaveformLayerView()
+        root.addSubview(wrapped)
+        defer { wrapped.removeFromSuperview() }
+        let bars = wave.layer.sublayers ?? []
+        check(bars.count == 5, "native pulse lost a bar")
+        let pink = NSColor.systemPink
+        wave.update(isPlaying: true, color: pink, reduceMotion: false)
+        wave.setSlotFrame(CGRect(x: 120, y: 43, width: 34, height: 18), scale: 2)
+        guard let begin = bars.first?.animation(forKey: "pulse")?.beginTime else {
+            check(false, "a playing pulse did not survive first nonzero layout")
+            return
+        }
+        // Let the existing entry finish. Every subsequent resize must
+        // preserve the phase, exact heights, rounding and 24 Hz cadence.
+        try? await Task.sleep(for: .milliseconds(230))
+        for i in 0...24 {
+            let progress = CGFloat(i) / 24
+            let slot = CGRect(x: 120 - 87 * progress, y: 43 - 33 * progress,
+                              width: 34 - 11 * progress, height: 18 - 6 * progress)
+            wave.setSlotFrame(slot, scale: 2)
+            wrapped.frame = slot
+            wrapped.layoutSubtreeIfNeeded()
+            let a = wave.layer.frame
+            let b = wrapped.layer?.frame ?? .zero
+            check([a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 0.000_001 },
+                  "direct pulse moved out of the media slot: \(a) vs \(b)")
+            let width = (slot.height * 0.4).rounded() / 2
+            let spacing = (width * 1.6).rounded() / 2
+            for (index, bar) in bars.enumerated() {
+                let levels = CompactPulse.sampledLevels(bar: index)
+                let heights = levels.map { width + (slot.height - width) * $0 }
+                let times = levels.indices.map { Double($0) / Double(levels.count) }
+                let x = (2 * (slot.width - width / 2 - CGFloat(4 - index) * (width + spacing))).rounded() / 2
+                let pulse = bar.animation(forKey: "pulse") as? CAKeyframeAnimation
+                check(pulse?.beginTime == begin && pulse?.calculationMode == .discrete
+                      && pulse?.duration == Double(levels.count) / 24 && pulse?.preferredFrameRateRange.preferred == 24,
+                      "resizing restarted or changed the playing rhythm")
+                let actual = (pulse?.values as? [NSNumber])?.map(\.doubleValue) ?? []
+                check(actual.count == heights.count && zip(actual, heights).allSatisfy { abs($0 - $1) < 0.000_001 }
+                      && pulse?.keyTimes?.map(\.doubleValue) == times,
+                      "native pulse values or timestamps changed during closure")
+                check(bar.position == CGPoint(x: x, y: slot.height / 2) && bar.cornerRadius == width / 2,
+                      "native pulse center, spacing or corner radius changed")
+            }
+        }
+        wave.update(isPlaying: false, color: pink, reduceMotion: false)
+        check(bars.allSatisfy { $0.animation(forKey: "pulse") == nil
+              && $0.animation(forKey: "transition")?.duration == CompactPulse.settleDuration },
+              "pause did not retire the pulse with the original settle")
+        wave.update(isPlaying: true, color: pink, reduceMotion: true)
+        check(bars.allSatisfy { $0.animationKeys()?.isEmpty != false }, "Reduce Motion left pulse animations running")
+        wave.update(isPlaying: true, color: pink, reduceMotion: false)
+        check(bars.allSatisfy { $0.animation(forKey: "pulse") != nil }, "reenabling motion did not restore the pulse")
+        wave.stopAnimations()
+        check(bars.allSatisfy { $0.animationKeys()?.isEmpty != false }, "retired pulse kept animations")
+    }
+
     func run() async {
         let env=AppEnvironment()
         env.preferences.focusModule=true;env.preferences.notesModule=true;env.preferences.mirrorModule=true;env.preferences.systemModule=true
@@ -48,6 +111,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         let panel=NSPanel(contentRect:CGRect(x:60,y:60,width:900,height:400),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isReleasedWhenClosed=false;panel.ignoresMouseEvents=true;panel.backgroundColor = .black
         let root=FlippedView(frame:CGRect(x:0,y:0,width:900,height:400));panel.contentView=root
+        await checkWaveform(root: root)
         // Hidden placeholders must not read the system symbol localization
         // tables until an accessibility client actually asks for the label.
         // Native image roles, explicit overrides and immediate symbol changes

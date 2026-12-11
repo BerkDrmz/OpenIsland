@@ -10,7 +10,7 @@ final class MediaLayersView: FlippedView {
     private let preferences: Preferences
     private let model: IslandViewModel
     private let artwork = ArtworkLayerView()
-    private let waveform = WaveformLayerView()
+    private let waveform = WaveformRenderer()
     private var artworkItem = SlotItem()
     private var waveformItem = SlotItem()
     private var presentation: IslandPresentation = .idle
@@ -33,13 +33,14 @@ final class MediaLayersView: FlippedView {
         let noBlur = ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_NOBLUR"] != nil
         layerUsesCoreImageFilters = !noBlur
         addSubview(artwork)
-        addSubview(waveform)
-        _ = noBlur
-        // Çerçeveleri yuva yaylarıyla her karede değişir; bu görünümlerin çerçeve bildirimini dinleyen yok.
-        for view in [artwork, waveform] as [NSView] { view.wantsLayer = true; view.postsFrameChangedNotifications = false }
+        waveform.layer.actions = IslandCanvasView.noActions
+        waveform.layer.zPosition = 1 // The pulse stays above the cover, as in the view hierarchy.
+        waveform.layer.isGeometryFlipped = true // Match the old NSView's layer under the flipped parent.
+        layer?.addSublayer(waveform.layer)
+        // Çerçevesi yuva yayıyla her karede değişir; çerçeve bildirimini dinleyen yok.
+        artwork.postsFrameChangedNotifications = false
         artwork.setAccessibilityElement(true)
         artwork.setAccessibilityRole(.image)
-        waveform.setAccessibilityElement(false)
         observeMedia()
     }
 
@@ -114,7 +115,15 @@ final class MediaLayersView: FlippedView {
         } else if !artwork.isHidden {
             artwork.isHidden = true
         }
-        waveformItem.apply(to: waveform, offset: offset)
+        let pulse = waveform.layer
+        if let pose = waveformItem.visiblePose(offset: offset) {
+            waveform.setSlotFrame(pose.frame, scale: window?.backingScaleFactor ?? 2)
+            if pulse.opacity != Float(pose.opacity) { pulse.opacity = Float(pose.opacity) }
+            RevealBlur.apply(radius: waveformItem.hasSlot ? (1 - pose.opacity) * 6 : 0, to: pulse)
+            if pulse.isHidden { pulse.isHidden = false }
+        } else if !pulse.isHidden {
+            pulse.isHidden = true
+        }
     }
 }
 
@@ -199,17 +208,6 @@ struct SlotItem {
         guard p > 0.001 else { return nil }
         return (CGRect(x: offset.x + x.value, y: offset.y + y.value,
                        width: max(w.value, 0), height: max(h.value, 0)), p)
-    }
-
-    @MainActor func apply(to view: NSView, offset: CGPoint) {
-        guard let pose = visiblePose(offset: offset) else {
-            if !view.isHidden { view.isHidden = true }
-            return
-        }
-        if view.frame != pose.frame { view.frame = pose.frame }
-        if let layer = view.layer, layer.opacity != Float(pose.opacity) { layer.opacity = Float(pose.opacity) }
-        RevealBlur.apply(radius: hasSlot ? (1 - pose.opacity) * 6 : 0, to: view.layer)
-        if view.isHidden { view.isHidden = false }
     }
 }
 
