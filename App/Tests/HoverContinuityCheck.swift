@@ -56,6 +56,10 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             await verifyRoutedMotion()
             exit(failures.isEmpty ? 0 : 1)
         }
+        if CommandLine.arguments.last == "--cover" {
+            await verifyCoverContinuity()
+            exit(failures.isEmpty ? 0 : 1)
+        }
         let env = AppEnvironment(mirror: CameraMirror(readAuthorization: { .denied }, requestAuthorization: { _ in
             preconditionFailure("Camera permission requested by an isolated animation check")
         }))
@@ -171,6 +175,80 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
         print("\(checks) checks, \(failures.count) failures")
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    /// A vivid private fixture cover lets us measure the album itself, not
+    /// merely the outline. No production process, input, or user files.
+    private func verifyCoverContinuity() async {
+        let source = MotionMediaSource()
+        let env = AppEnvironment(mirror: CameraMirror(readAuthorization: { .denied }, requestAuthorization: { _ in
+            preconditionFailure("Camera permission requested by isolated cover test")
+        }), media: MediaController(testSource: source))
+        env.system.privateEnabled = false
+        env.preferences.albumColoredPulse = false // green pixels must belong to the cover, not to the waveform
+        let model = IslandViewModel(metrics: NotchMetrics(notchSize: CGSize(width: 186, height: 33.5), style: .notch),
+                                   configuration: IslandConfiguration(hoverExpandDelay: 0.10, collapseGraceDelay: 0.10),
+                                   hapticPerformer: { _ in })
+        model.hapticsEnabled = false
+        model.motionStyle = .expressive
+        let window = NSPanel(contentRect: CGRect(x: 90, y: 85, width: 800, height: 370),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.backgroundColor = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
+        window.isOpaque = true; window.hasShadow = false; window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        let canvas = IslandCanvasView(model: model, environment: env)
+        window.contentView = canvas; window.orderFrontRegardless(); canvas.layoutSubtreeIfNeeded()
+        defer { model.cancelPendingEffects(); window.close(); env.shutdown() }
+        guard let (stream, recording) = try? await OutlineRecording.start(window, measuresCover: true),
+              let shape = canvas.subviews.compactMap({ ($0 as? ShapeView)?.shapeLayer }).first else {
+            check(false, "fixture recording unavailable"); return
+        }
+        env.media.onPlaybackChange = { [weak model] in model?.send(.mediaPlaybackChanged(isPlaying: $0)) }
+        source.publish(solidFixture: true, playing: true)
+        check(env.media.artwork != nil, "private artwork did not load")
+        try? await Task.sleep(for: .milliseconds(750))
+        func isAnimating() -> Bool { shape.animation(forKey: NativeSurfaceMotion.animationKey) != nil }
+        for playing in [true, false] {
+            if !playing { source.publish(solidFixture: true, playing: false) }
+            for tab in [ExpandedTab.media, .nook] {
+                for block in [false, true] {
+                    model.send(.selectTab(tab))
+                    model.send(.pointerEntered)
+                    let didOpen = await wait(1500) { model.presentation == .expanded(tab) && isAnimating() }
+                    check(didOpen, "\(tab) did not open")
+                    if block && didOpen { CATransaction.flush(); try? await Task.sleep(for: .milliseconds(24)) }
+                    let openSpan = block && didOpen ? stallMainQueue() : nil
+                    let settledOpen = await wait(2500) { !isAnimating() }
+                    check(settledOpen, "\(tab) did not settle open")
+                    try? await Task.sleep(for: .milliseconds(175))
+                    model.send(.pointerExited)
+                    let didClose = await wait(1500) { !model.presentation.isExpanded && isAnimating() }
+                    check(didClose, "\(tab) did not close")
+                    if block && didClose { CATransaction.flush(); try? await Task.sleep(for: .milliseconds(24)) }
+                    let closeSpan = block && didClose ? stallMainQueue() : nil
+                    let settledClose = await wait(2500) { !isAnimating() }
+                    check(settledClose, "\(tab) did not settle closed")
+                    for (moving, span, label) in [(true, openSpan, "open"), (false, closeSpan, "close")] {
+                        guard let span else { continue }
+                        let frames = recording.frames.withLock { $0.filter { span.contains($0.time) } }
+                        let widths = frames.map(\.coverWidth)
+                        print("Cover", tab, playing ? "playing" : "paused", label, "outline",
+                              frames.map(\.width), "cover", widths, "center", frames.map(\.coverX))
+                        // Paused/idle may hide the artwork after its fade or
+                        // before the opening slot is exposed. Report it, but
+                        // only require continuous travel between real slots.
+                        if playing {
+                            check(zip(widths, widths.dropFirst()).contains { $0 > 3 && $1 > 3 && (moving ? $1 >= $0 + 3 : $1 <= $0 - 3) },
+                                  "\(tab) cover did not traverse rendered intermediate sizes during \(label) stall")
+                        }
+                    }
+                }
+            }
+        }
+        try? await stream.stopCapture()
+        let r: [String: Any] = ["checks": checks, "failures": failures]
+        try! JSONSerialization.data(withJSONObject: r).write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+        print("\(checks) artwork continuity checks, \(failures.count) failures")
     }
 
     /// AppKit/WindowServer must deliver the input. Unlike the canvas-only
@@ -519,26 +597,29 @@ private final class MotionMediaSource: MediaSource {
     func stop() {}
     func perform(_ command: MediaCommand) {}
     func seek(to time: TimeInterval) async -> Bool { false }
-    func publish() {
+    func publish(solidFixture: Bool = false, playing: Bool = true) {
         let cover = NSImage(size: CGSize(width: 24, height: 24), flipped: false) { rect in
-            NSColor.systemBlue.setFill()
+            (solidFixture ? NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1) : NSColor.systemBlue).setFill()
             rect.fill()
             return true
         }
         onUpdate?(NowPlayingInfo(title: "Motion test", artist: "Fixture", album: "", duration: 180, elapsed: 20,
-                                 timestamp: .now, playbackRate: 1, isPlaying: true,
+                                 timestamp: .now, playbackRate: playing ? 1 : 0, isPlaying: playing,
                                  artworkData: cover.tiffRepresentation, bundleIdentifier: nil))
     }
 }
 
 private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
-    struct Frame: Sendable { let time: Double; let width: Int }
+    struct Frame: Sendable { let time: Double; let width: Int; let coverWidth: Int; let coverX: Int }
     let frames = OSAllocatedUnfairLock(initialState: [Frame]())
     private let alphaOnly: Bool
+    private let measuresCover: Bool
 
-    init(alphaOnly: Bool) { self.alphaOnly = alphaOnly }
+    init(alphaOnly: Bool, measuresCover: Bool) {
+        self.alphaOnly = alphaOnly; self.measuresCover = measuresCover
+    }
 
-    @MainActor static func start(_ window: NSWindow, alphaOnly: Bool = false) async throws -> (SCStream, OutlineRecording) {
+    @MainActor static func start(_ window: NSWindow, alphaOnly: Bool = false, measuresCover: Bool = false) async throws -> (SCStream, OutlineRecording) {
         guard CGPreflightScreenCaptureAccess() else { throw CocoaError(.userCancelled) }
         let catalog = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let target = catalog.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
@@ -549,9 +630,9 @@ private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 120)
+        configuration.minimumFrameInterval = measuresCover ? .zero : CMTime(value: 1, timescale: 120)
         let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration, delegate: nil)
-        let recording = OutlineRecording(alphaOnly: alphaOnly)
+        let recording = OutlineRecording(alphaOnly: alphaOnly, measuresCover: measuresCover)
         try stream.addStreamOutput(recording, type: .screen, sampleHandlerQueue: DispatchQueue(label: "openisland.fixture.outline"))
         try await stream.startCapture()
         return (stream, recording)
@@ -576,7 +657,25 @@ private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
         while right > width / 2 && background(right) { right -= 1 }
         let time = alphaOnly ? CACurrentMediaTime() : sampleBuffer.presentationTimeStamp.seconds
         guard time.isFinite else { return }
-        let frame = Frame(time: time, width: right - left + 1)
+        var coverLeft = width, coverRight = -1
+        if measuresCover {
+            let stride = CVPixelBufferGetBytesPerRow(image)
+            // Take the longest contiguous green row on the left half. A
+            // tinted control or isolated pixel cannot bridge into the cover.
+            for y in Swift.stride(from: 4, to: min(180, height), by: 2) {
+                let bytes = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
+                var run = 0
+                for x in left..<min(right, width / 2) {
+                    let g = Int(bytes[4*x+1])
+                    if g > 175 && g - Int(bytes[4*x]) > 80 && g - Int(bytes[4*x+2]) > 80 {
+                        run += 1
+                        if run > coverRight - coverLeft + 1 { coverRight = x; coverLeft = x - run + 1 }
+                    } else { run = 0 }
+                }
+            }
+        }
+        let frame = Frame(time: time, width: right - left + 1,
+                          coverWidth: max(0, coverRight - coverLeft + 1), coverX: (coverLeft + coverRight) / 2)
         frames.withLock { $0.append(frame) }
     }
 }

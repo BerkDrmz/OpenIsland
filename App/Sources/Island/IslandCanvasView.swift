@@ -304,6 +304,10 @@ final class IslandCanvasView: NSView {
         nativeSurface?.morph(to: .init(width: layout.size.width, height: layout.size.height,
                                      topRadius: layout.topCornerRadius, bottomRadius: layout.bottomCornerRadius,
                                      topInset: layout.topInset), spec: spec, at: start)
+        if model.metrics.style == .notch, window?.isVisible == true, wasExpanded != presentation.isExpanded,
+           let nativeSurface, nativeSurface.ownsPath {
+            media.submitCoverMotion(canvasWidth: bounds.width, shell: nativeSurface.snapshot(at: start), at: start)
+        }
         width.animate(to: layout.size.width, spec: spec)
         height.animate(to: layout.size.height, spec: spec)
         topRadius.animate(to: layout.topCornerRadius, spec: spec)

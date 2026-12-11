@@ -13,6 +13,11 @@ final class MediaLayersView: FlippedView {
     private let waveform = WaveformRenderer()
     private var artworkItem = SlotItem()
     private var waveformItem = SlotItem()
+    private var coverMotion: CoverMotion?
+    private struct CoverMotion {
+        let canvasWidth: CGFloat
+        let deadline: CFTimeInterval
+    }
     private var presentation: IslandPresentation = .idle
     private var metrics: NotchMetrics?
     private var style: MotionStyle = .expressive
@@ -82,6 +87,7 @@ final class MediaLayersView: FlippedView {
     func retarget(presentation: IslandPresentation, metrics: NotchMetrics, spec: SpringSpec?, style: MotionStyle? = nil,
                   at time: CFTimeInterval = CACurrentMediaTime(), closingFrom: IslandPresentation? = nil) {
         _ = advance(to: time)
+        if spec != nil || self.metrics != metrics || self.presentation != presentation { cancelCoverMotion() }
         self.presentation = presentation
         self.metrics = metrics
         let hasMedia = mediaController.nowPlaying != nil
@@ -95,6 +101,42 @@ final class MediaLayersView: FlippedView {
                              departure: departure.map { ($0.waveform, 0) })
         artwork.shadowOpacity = presentation.isExpanded ? 0.3 : 0
         refreshMedia()
+        if !artworkItem.hasSlot || artwork.image == nil { cancelCoverMotion() }
+    }
+
+    private func cancelCoverMotion() {
+        guard coverMotion != nil else { return }
+        artwork.removeCoverMotion()
+        coverMotion = nil
+    }
+
+    /// For a continuously visible real cover, use the same geometry spring
+    /// and clock as the shell. A stalled main queue must not strand the album
+    /// at its previous size while the moving mask keeps clipping it.
+    func submitCoverMotion(canvasWidth: CGFloat, shell: NativeSurfaceMotion.State, at start: CFTimeInterval) {
+        guard canvasWidth > 0, artwork.image != nil, !artwork.isHidden, artworkItem.hasSlot,
+              artworkItem.progress.value == 1, !artworkItem.progress.isActive else { return }
+        var slot = artworkItem
+        var surface = shell
+        func pose() -> ArtworkLayerView.CoverPose {
+            ArtworkLayerView.CoverPose(frame: CGRect(x: (canvasWidth - surface.width.value) / 2 + slot.x.value,
+                y: surface.topInset.value + slot.y.value, width: max(slot.w.value, 0), height: max(slot.h.value, 0)),
+                radius: slot.r.value)
+        }
+        var samples = [pose()]
+        let step = 1.0 / 240
+        var active = true
+        while active && samples.count < 961 {
+            let advancing = slot.step(step)
+            surface.step(step)
+            active = advancing || surface.width.isActive || surface.topInset.isActive
+            samples.append(pose())
+        }
+        guard !active, let final = samples.last, final != samples[0],
+              samples.allSatisfy({ $0.frame.width > 0 && $0.frame.height > 0 }) else { return }
+        let duration = Double(samples.count - 1) * step
+        guard artwork.submitCoverMotion(samples, at: start, duration: duration) else { return }
+        coverMotion = CoverMotion(canvasWidth: canvasWidth, deadline: start + duration)
     }
 
     func advance(to time: CFTimeInterval) -> Bool {
@@ -107,7 +149,12 @@ final class MediaLayersView: FlippedView {
 
     func apply(surfaceWidth: CGFloat, canvasWidth: CGFloat, topInset: CGFloat) {
         let offset = CGPoint(x: (canvasWidth - surfaceWidth) / 2, y: topInset)
-        if let pose = artworkItem.visiblePose(offset: offset) {
+        if let coverMotion, coverMotion.canvasWidth != canvasWidth || stamp >= coverMotion.deadline {
+            cancelCoverMotion()
+        }
+        if coverMotion != nil {
+            // The artwork's model frame is already at the endpoint.
+        } else if let pose = artworkItem.visiblePose(offset: offset) {
             artwork.setGeometry(frame: pose.frame, cornerRadius: artworkItem.r.value)
             if let layer = artwork.layer, layer.opacity != Float(pose.opacity) { layer.opacity = Float(pose.opacity) }
             RevealBlur.apply(radius: artworkItem.hasSlot ? (1 - pose.opacity) * 6 : 0, to: artwork.layer)
@@ -275,6 +322,61 @@ final class ArtworkLayerView: NSView {
         cornerRadius = targetRadius
         if frame != targetFrame { frame = targetFrame }
         if changed { layoutLayers() }
+    }
+
+    struct CoverPose: Equatable {
+        let frame: CGRect
+        let radius: CGFloat
+    }
+
+    private static let motionKey = "OpenIsland.cover."
+
+    func removeCoverMotion() {
+        guard let layer else { return }
+        for (target, keys) in [(layer, ["position", "bounds", "shadowPath"]),
+                               (imageLayer, ["position", "bounds", "cornerRadius"]),
+                               (border, ["position", "bounds", "cornerRadius"])] {
+            for key in keys { target.removeAnimation(forKey: Self.motionKey + key) }
+        }
+    }
+
+    @discardableResult
+    func submitCoverMotion(_ samples: [CoverPose], at start: CFTimeInterval, duration: CFTimeInterval) -> Bool {
+        guard let layer, let last = samples.last else { return false }
+        setGeometry(frame: last.frame, cornerRadius: last.radius)
+        // A backing layer's anchor is set by AppKit. Compute each position
+        // relative to the actual model endpoint, including the anchor offset.
+        let endpoint = layer.position
+        let anchor = layer.anchorPoint
+        let local = samples.map { CGRect(origin: layer.bounds.origin, size: $0.frame.size) }
+        let sampleTimes = samples.indices.map { NSNumber(value: Double($0) / Double(samples.count - 1)) }
+        func add(_ key: String, values: [Any], to target: CALayer) {
+            let a = CAKeyframeAnimation(keyPath: key)
+            a.values = values; a.keyTimes = sampleTimes
+            a.calculationMode = .linear
+            a.timingFunction = CAMediaTimingFunction(name: .linear)
+            a.beginTime = target.convertTime(start, from: nil)
+            a.duration = duration
+            target.add(a, forKey: Self.motionKey + key)
+        }
+        add("position", values: samples.map {
+            NSValue(point: CGPoint(x: endpoint.x + $0.frame.minX - last.frame.minX + anchor.x * ($0.frame.width - last.frame.width),
+                                   y: endpoint.y + $0.frame.minY - last.frame.minY + anchor.y * ($0.frame.height - last.frame.height)))
+        }, to: layer)
+        add("bounds", values: local.map { NSValue(rect: $0) }, to: layer)
+        for target in [imageLayer, border] {
+            let center = target.anchorPoint
+            add("position", values: local.map { NSValue(point: CGPoint(x: $0.minX + $0.width * center.x,
+                                                                       y: $0.minY + $0.height * center.y)) }, to: target)
+            add("bounds", values: local.map { NSValue(rect: CGRect(origin: target.bounds.origin, size: $0.size)) }, to: target)
+            add("cornerRadius", values: samples.map { NSNumber(value: Double($0.radius)) }, to: target)
+        }
+        if shadowOpacity > 0 {
+            add("shadowPath", values: zip(local, samples).map {
+                CGPath(roundedRect: $0, cornerWidth: $1.radius, cornerHeight: $1.radius, transform: nil)
+            }, to: layer)
+        }
+        return true
     }
 
     private func layoutLayers() {
