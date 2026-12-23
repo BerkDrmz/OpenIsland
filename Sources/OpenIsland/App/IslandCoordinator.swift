@@ -1,5 +1,6 @@
 import AppKit
 import IslandCore
+import notify
 
 /// Uygulamanın "sinir sistemi": ekranlara göre pencere denetleyicilerini oluşturur, servis
 /// olaylarını tüm adaların durum makinelerine yayınlar ve ayarları uygular.
@@ -107,7 +108,7 @@ final class IslandCoordinator {
     private func presentStartupUnlockIfReady() {
         guard startupUnlockPending, primaryController != nil else { return }
         startupUnlockPending = false
-        triggerUnlockNotice()
+        triggerUnlockNotice(earlyLogin: CommandLine.arguments.contains("--openisland-early-login"))
     }
 
     // MARK: - Ekranlar
@@ -170,13 +171,14 @@ final class IslandCoordinator {
     }
 
     /// One visible island and one shared debounce for launch, wake and unlock.
-    private func triggerUnlockNotice() {
+    private func triggerUnlockNotice(earlyLogin: Bool = false) {
         guard isStarted, environment.preferences.unlockNotices, unlockGate == nil,
               unlockCooldown.allows(at: .now), let controller = primaryController else { return }
-        let gate = UnlockVisibilityGate(window: controller.panel, canPresent: { [weak self] in
+        let gate = UnlockVisibilityGate(window: controller.panel, earlyLogin: earlyLogin, canPresent: { [weak self] in
             guard let self, !self.environment.lifecycle.sessionInactive,
                   let session = CGSessionCopyCurrentDictionary() as? [String: Any],
                   session[kCGSessionOnConsoleKey as String] as? Bool == true else { return false }
+            if earlyLogin && session[kCGSessionLoginDoneKey as String] as? Bool != true { return false }
             // The wake event can arrive while the login window still owns the screen.
             return session["CGSSessionScreenIsLocked"] as? Bool != true
         }) { [weak self, weak controller] visible in
@@ -186,7 +188,7 @@ final class IslandCoordinator {
                   self.controllers[controller.screen.id] === controller,
                   self.unlockCooldown.consume(at: .now) else { return }
             controller.model.send(.noticeRequested(.unlocked))
-            LifecycleLog.note("unlock: geri bildirim istendi")
+            LifecycleLog.note(earlyLogin ? "early-login: görünür adada kilit animasyonu istendi" : "unlock: geri bildirim istendi")
         }
         unlockGate = gate
         gate.start()
@@ -488,10 +490,13 @@ final class UnlockVisibilityGate {
     private let canPresent: () -> Bool
     private var action: ((Bool) -> Void)?
     private var observer: NSObjectProtocol?
+    private let earlyLogin: Bool
+    private var sessionTokens: [Int32] = []
     private var timeout: Task<Void, Never>?
 
-    init(window: NSWindow, canPresent: @escaping () -> Bool, action: @escaping (Bool) -> Void) {
+    init(window: NSWindow, earlyLogin: Bool = false, canPresent: @escaping () -> Bool, action: @escaping (Bool) -> Void) {
         self.window = window
+        self.earlyLogin = earlyLogin
         self.canPresent = canPresent
         self.action = action
     }
@@ -504,12 +509,27 @@ final class UnlockVisibilityGate {
                                                           object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkVisibility() }
         }
+        // Erken oturumda panel masaüstünden önce hazır olabilir. İlk görünürlüğü
+        // kaçırma; sadece bu bekleyiş boyunca ilgili sistem olaylarını dinle.
+        if earlyLogin {
+            for event in [kCGNotifyGUISessionUserChanged, kCGNotifyGUIConsoleSessionChanged] {
+                var token: Int32 = 0
+                let status = notify_register_dispatch(event, &token, .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.checkVisibility() }
+                }
+                if status == NOTIFY_STATUS_OK { sessionTokens.append(token) }
+            }
+            // İlk okuma ile kayıt arasındaki durum değişikliğini kaçırma.
+            checkVisibility()
+            guard action != nil else { return }
+        }
+        let deadline: Duration = earlyLogin ? .seconds(20) : .seconds(1)
         // No periodic wakeups. If the window never appears, abandon the request;
         // a later unlock can still trigger it because no cooldown was consumed.
         timeout = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: deadline)
             guard !Task.isCancelled, let self else { return }
-            self.checkVisibility()
+            if !self.earlyLogin { self.checkVisibility() }
             self.finish(visible: false)
         }
     }
@@ -530,6 +550,8 @@ final class UnlockVisibilityGate {
         action = nil
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        for token in sessionTokens { notify_cancel(token) }
+        sessionTokens.removeAll()
         timeout?.cancel()
         timeout = nil
     }

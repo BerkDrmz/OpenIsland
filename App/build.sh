@@ -57,6 +57,14 @@ fi
 if [[ -z "$IDENTITY" ]] && security find-identity -p codesigning 2>/dev/null | grep -q '"OpenIsland Local Signing"'; then
   IDENTITY="OpenIsland Local Signing"
 fi
+# İsteğe bağlı, tek seferlik kullanıcı oturumu başlatıcısı. Derleme hizmet kaydetmez.
+if [[ "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" == io.github.openisland.OpenIsland ]]; then
+  mkdir -p "$APP/Contents/Library/LaunchAgents" "$APP/Contents/Helpers"
+  cp App/Login/io.github.openisland.OpenIsland.EarlyLogin.plist "$APP/Contents/Library/LaunchAgents/"
+  swiftc "${FLAGS[@]}" -parse-as-library App/Login/OpenIslandLogin.swift -o "$APP/Contents/Helpers/OpenIslandLogin"
+  codesign --force --options runtime --timestamp=none --identifier io.github.openisland.OpenIsland.EarlyLogin \
+    --sign "${IDENTITY:--}" "$APP/Contents/Helpers/OpenIslandLogin"
+fi
 codesign --force --options runtime --timestamp=none --entitlements Support/OpenIsland.entitlements \
   --sign "${IDENTITY:--}" "$APP"
 echo "✅ $APP"

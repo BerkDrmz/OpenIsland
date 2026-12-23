@@ -9,7 +9,9 @@ final class AppKitAppDelegate: NSObject, NSApplicationDelegate {
 
     static func main() {
         TestIsolationGuard.validate()
-        if SingleInstance.handOffToRunningInstance() { exit(0) }
+        let early = CommandLine.arguments.contains("--openisland-early-login")
+        if SingleInstance.handOffToRunningInstance(reopen: !early) { exit(0) }
+        if early { LifecycleLog.note("early-login: ana süreç başladı") }
         let app = NSApplication.shared
         let delegate = AppKitAppDelegate()
         retained = delegate

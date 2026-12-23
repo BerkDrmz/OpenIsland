@@ -254,6 +254,7 @@ enum SettingsContent {
     /// Sistem: Dock, pencere kapatma, kısayol, başlangıç ve demo modu.
     static func system(_ environment: AppEnvironment) -> NSView {
         let p = environment.preferences
+        p.refreshLaunchAtLogin()
         let form = SettingsFormView(title: "Sistem", subtitle: "Dock, pencere kapatma, kısayol ve başlangıç davranışları.", sections: [
             SettingsSection(header: "Pencereler ve Dock", rows: [
                 toggle(p, "Dock'ta pencere önizlemeleri", \.dockWindowPreviews, symbol: "dock.rectangle", tint: .systemBlue,
@@ -265,14 +266,20 @@ enum SettingsContent {
                 toggle(p, "Klavye kısayolu ⌃⌥⌘I ile aç/kapat", \.globalHotKey, symbol: "command", tint: .systemGray),
                 SettingsToggleRow("Oturum açılışında başlat", symbol: "power", tint: .systemGreen, get: { p.launchAtLogin },
                                   set: { p.launchAtLogin = $0 }, enabled: { AppPaths.isRunningAsBundle }),
-                SettingsButtonRow("Oturum Açma Öğeleri’nde Onayla", visible: { p.launchAtLoginStatus == .requiresApproval }) {
+                SettingsToggleRow("Oturumda erken başlat", symbol: "bolt", tint: .systemGreen,
+                                  detail: "Diğer pencerelerin geri yüklenmesini beklemeden açılmayı dener. Tek seferlik bir macOS arka plan öğesi kullanır.",
+                                  get: { p.earlyLoginRegistered }, set: { p.selectEarlyLogin($0) },
+                                  enabled: { EarlyLogin.bundled != nil && p.launchAtLogin }),
+                SettingsButtonRow("Oturum Açma Öğeleri’nde Onayla", visible: { p.loginApprovalNeeded || p.launchAtLoginStatus == .requiresApproval }) {
                     SMAppService.openSystemSettingsLoginItems()
                 },
+                SettingsButtonRow("Erken başlatmaya geçişi tamamla", visible: {
+                    p.earlyLoginRegistered && p.standardLoginRegistered && !p.loginApprovalNeeded
+                }) { p.selectEarlyLogin(true) },
                 SettingsCaptionRow { p.launchAtLoginError },
                 toggle(p, "Demo modu (ekran kaydı ve sunum)", \.demoMode, symbol: "play.rectangle.fill", tint: .systemPurple),
             ], footer: "Demo modunda ada kendiliğinden kapanmaz, duraklatılan müzik kanatta kalır ve tam ekranda da görünür. Adayı kapatmak için ona sağ tıkla veya ⌃⌥⌘I kısayolunu kullan; demo modu da aynı menüden açılıp kapanır. Saklanmaz: uygulama yeniden açılınca kapalı başlar."),
         ])
-        p.refreshLaunchAtLogin()
         SettingsActivation.observe(form) { p.refreshLaunchAtLogin() }
         return form
     }

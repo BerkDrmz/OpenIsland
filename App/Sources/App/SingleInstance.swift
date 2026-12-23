@@ -11,7 +11,7 @@ enum SingleInstance {
 
     /// `NSApplication` ve `AppEnvironment` kurulmadan önce çağrılır. true: başka bir kopya çalışıyor, bu süreç çıkmalı.
     /// Eşzamanlı iki açılışta ikisi de birbirini görür; yalnız sonra açılan (eşitlikte büyük pid) çıkar.
-    static func handOffToRunningInstance() -> Bool {
+    static func handOffToRunningInstance(reopen: Bool = true) -> Bool {
         guard let id = Bundle.main.bundleIdentifier else { return false }
         let me = NSRunningApplication.current
         let mine = (me.launchDate ?? .distantFuture, me.processIdentifier)
@@ -21,6 +21,7 @@ enum SingleInstance {
             return theirs < mine
         }
         guard earlier else { return false }
+        if !reopen { return true }
         DistributedNotificationCenter.default().postNotificationName(reopenName, object: nil, userInfo: nil,
                                                                      deliverImmediately: true)
         return true

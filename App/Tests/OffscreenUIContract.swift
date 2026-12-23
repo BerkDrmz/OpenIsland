@@ -104,6 +104,12 @@ private final class CountingSymbolDescriptionImage: NSImage {
         check(bars.allSatisfy { $0.animationKeys()?.isEmpty != false }, "retired pulse kept animations")
     }
 
+    private final class VisibilityWindow: NSWindow {
+        var revealed = false
+        override var isVisible: Bool { revealed }
+        override var occlusionState: NSWindow.OcclusionState { revealed ? [.visible] : [] }
+    }
+
     private func checkUnlockFeedback(root: FlippedView) async {
         // Use local centers, never synthesize a global macOS unlock or wake.
         let workspace = NotificationCenter(), distributed = NotificationCenter()
@@ -206,6 +212,36 @@ private final class CountingSymbolDescriptionImage: NSImage {
             try? await Task.sleep(for: .milliseconds(25))
         }
         check(result == [false], "visibility gate must drop a hidden request exactly once")
+
+        let loginWindow = VisibilityWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        loginWindow.isReleasedWhenClosed = false
+        defer { loginWindow.close() }
+        var sessionReady = false
+        var earlyResults: [Bool] = []
+        let early = UnlockVisibilityGate(window: loginWindow, earlyLogin: true, canPresent: { sessionReady }) {
+            earlyResults.append($0)
+        }
+        early.start()
+        try? await Task.sleep(for: .milliseconds(1120))
+        check(earlyResults.isEmpty, "early login expired before desktop appeared")
+        loginWindow.revealed = true
+        let event = NSWindow.didChangeOcclusionStateNotification
+        NotificationCenter.default.post(name: event, object: loginWindow)
+        check(earlyResults.isEmpty, "early login presented before session readiness")
+        sessionReady = true
+        NotificationCenter.default.post(name: event, object: loginWindow)
+        NotificationCenter.default.post(name: event, object: loginWindow)
+        early.checkVisibility()
+        check(earlyResults == [true], "first visible frame did not trigger exactly one unlock")
+        loginWindow.revealed = false
+        let cancelledGate = UnlockVisibilityGate(window: loginWindow, earlyLogin: true, canPresent: { true }) {
+            earlyResults.append($0)
+        }
+        cancelledGate.start()
+        cancelledGate.cancel()
+        loginWindow.revealed = true
+        NotificationCenter.default.post(name: event, object: loginWindow)
+        check(earlyResults == [true], "cancelled login gate replayed after a session change")
     }
 
     func run() async {

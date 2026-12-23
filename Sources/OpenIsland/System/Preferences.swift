@@ -13,6 +13,22 @@ final class Preferences {
     @ObservationIgnored private var hasPendingChange = false
     private(set) var launchAtLoginStatus: SMAppService.Status
     private(set) var launchAtLoginError: String?
+    #if OPENISLAND_APPKIT
+    private(set) var earlyLoginRegistered = false
+    private(set) var standardLoginRegistered = false
+    private(set) var loginApprovalNeeded = false
+
+    func selectEarlyLogin(_ early: Bool) {
+        guard let services = EarlyLogin.bundled else { return }
+        launchAtLoginError = nil
+        do { try services.select(early: early) }
+        catch {
+            launchAtLoginError = "Başlatma yolu değiştirilemedi. Oturum Açma Öğeleri’ni kontrol et."
+            LifecycleLog.note("early-login: geçiş hatası: \(error.localizedDescription)")
+        }
+        refreshLaunchAtLogin()
+    }
+    #endif
     @ObservationIgnored var onChange: (() -> Void)?
     /// İlk kurulum karşılaması bekliyor: bu tercih deposuyla ilk çalıştırma (önceki her sürüm `hoverLatencyOptimized`
     /// yazar) ya da karşılama yarıda kaldı (`welcomeShown = false`). Karşılama kapanınca `welcomeShown = true`.
@@ -100,8 +116,17 @@ final class Preferences {
     }
 
     init(defaults: UserDefaults = Preferences.runtimeDefaults,
-         loginStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+         loginStatus: @escaping () -> SMAppService.Status = {
+             #if OPENISLAND_APPKIT
+             if let services = EarlyLogin.bundled { return services.status }
+             #endif
+             return SMAppService.mainApp.status
+         },
          setLoginRegistration: @escaping (Bool) throws -> Void = { enabled in
+             #if OPENISLAND_APPKIT
+             if TestIsolationGuard.isValidationBundle { return }
+             if let services = EarlyLogin.bundled { return try services.setEnabled(enabled) }
+             #endif
              if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
          }) {
         self.defaults = defaults
@@ -174,6 +199,13 @@ final class Preferences {
     func refreshLaunchAtLogin() {
         let status = loginStatus()
         if status != launchAtLoginStatus { launchAtLoginStatus = status }
+        #if OPENISLAND_APPKIT
+        if let services = EarlyLogin.bundled {
+            earlyLoginRegistered = services.early.registered
+            standardLoginRegistered = services.standard.registered
+            loginApprovalNeeded = services.early.read() == .requiresApproval || services.standard.read() == .requiresApproval
+        }
+        #endif
     }
 
     /// İlk çalıştırmada "Oturum açılışında başlat" bir kez etkinleştirilir. Kullanıcı sonradan kapatırsa
