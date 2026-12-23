@@ -35,7 +35,7 @@ enum IslandMotion {
         var completions = 0
         var outcomes: [TransferOutcome] = []
         var activeStates: [Bool] = []
-        monitor.onFinished = { _ in precondition(!monitor.isActive); completions += 1 }
+        monitor.onFinished = { _, _ in precondition(!monitor.isActive); completions += 1 }
         monitor.onEnded = { _, outcome in outcomes.append(outcome) }
         monitor.onActiveChange = { activeStates.append($0) }
         monitor.start(); monitor.start()
@@ -82,7 +82,7 @@ enum IslandMotion {
         defer { try? FileManager.default.removeItem(at: folder) }
         let published = TransferMonitor(folders: [folder, folder.appendingPathComponent(".")])
         var publishedNames: [String] = []
-        published.onFinished = { publishedNames.append($0) }
+        published.onFinished = { name, _ in publishedNames.append(name) }
         published.start(); published.start()
         precondition(published.subscriptionCount == 1)
         let publisher = Process()

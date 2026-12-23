@@ -1,112 +1,60 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Servis ve görünüm denetimleri. Derlemeler yan yana (en çok 4), denetimler sırayla çalışır: bazıları süre ölçer.
+set -uo pipefail
 cd "$(dirname "$0")/.."
 CHECK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openisland-performance-check.XXXXXX")"
 trap 'rm -rf "$CHECK_DIR"' EXIT
 SWIFT_FLAGS=(-swift-version 6 -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$CHECK_DIR/cache")
+LINK=(-I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore -Xlinker -rpath -Xlinker "$CHECK_DIR")
+S=Sources/OpenIsland T=Tools/PerformanceChecks
 swiftc "${SWIFT_FLAGS[@]}" -emit-library -emit-module -module-name IslandCore Sources/IslandCore/*.swift \
-  -o "$CHECK_DIR/libIslandCore.dylib" -emit-module-path "$CHECK_DIR/IslandCore.swiftmodule"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/Features/Events/{TransferMonitor,NetworkMonitor}.swift \
-  Sources/OpenIsland/Island/IslandViewModel.swift Tools/PerformanceChecks/Main.swift -o "$CHECK_DIR/performance-check"
-swiftc "${SWIFT_FLAGS[@]}" Tools/PerformanceChecks/ProgressPublisher.swift -o "$CHECK_DIR/progress-publisher"
-"$CHECK_DIR/performance-check" "$CHECK_DIR/progress-publisher"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/UI/IslandDesign.swift Sources/OpenIsland/Island/IslandViewModel.swift \
-  Tools/PerformanceChecks/HapticsCheck.swift -o "$CHECK_DIR/haptics-check"
-"$CHECK_DIR/haptics-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/UI/IslandDesign.swift Sources/OpenIsland/Island/IslandViewModel.swift \
-  Sources/OpenIsland/System/Preferences.swift \
-  Sources/OpenIsland/Window/NotchPanel.swift Sources/OpenIsland/UI/PanelStage.swift Tools/PerformanceChecks/HoverExitCheck.swift \
-  -o "$CHECK_DIR/hover-exit-check"
-"$CHECK_DIR/hover-exit-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Media/{NowPlaying,MediaRemoteAdapterSource}.swift \
-  Tools/PerformanceChecks/AdapterCheck.swift -o "$CHECK_DIR/adapter-check"
-"$CHECK_DIR/adapter-check"
+  -o "$CHECK_DIR/libIslandCore.dylib" -emit-module-path "$CHECK_DIR/IslandCore.swiftmodule" || exit 1
 sed '/^import IOBluetooth$/d; /^import CoreBluetooth$/d' \
-  Sources/OpenIsland/Features/Events/BluetoothConnectionMonitor.swift > "$CHECK_DIR/BluetoothConnectionMonitor.swift"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  "$CHECK_DIR/BluetoothConnectionMonitor.swift" Tools/PerformanceChecks/BluetoothCheck.swift \
-  -o "$CHECK_DIR/bluetooth-check"
-"$CHECK_DIR/bluetooth-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/UI/{IslandDesign,WaveformView}.swift Tools/PerformanceChecks/WaveformCheck.swift \
-  -o "$CHECK_DIR/waveform-check"
-"$CHECK_DIR/waveform-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/UI/MarqueeView.swift Tools/PerformanceChecks/MarqueeCheck.swift \
-  -o "$CHECK_DIR/marquee-check"
-"$CHECK_DIR/marquee-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/UI/TimeProgressView.swift Tools/PerformanceChecks/TimeProgressCheck.swift \
-  -o "$CHECK_DIR/time-progress-check"
-"$CHECK_DIR/time-progress-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/UI/{IslandDesign,IslandShape}.swift Tools/PerformanceChecks/CanvasCheck.swift \
-  -o "$CHECK_DIR/canvas-check"
-"$CHECK_DIR/canvas-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Focus/{EventStoreProvider,RemindersService}.swift \
-  Tools/PerformanceChecks/RemindersCheck.swift -o "$CHECK_DIR/reminders-check"
-"$CHECK_DIR/reminders-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Focus/RemindersService.swift \
-  Tools/PerformanceChecks/RemindersFetchCheck.swift -o "$CHECK_DIR/reminders-fetch-check"
-"$CHECK_DIR/reminders-fetch-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Focus/RemindersService.swift \
-  Tools/PerformanceChecks/RemindersSnapshotCheck.swift -o "$CHECK_DIR/reminders-snapshot-check"
-"$CHECK_DIR/reminders-snapshot-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/System/PermissionsCenter.swift Tools/PerformanceChecks/PermissionsCheck.swift \
-  -o "$CHECK_DIR/permissions-check"
-"$CHECK_DIR/permissions-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Clipboard/{ClipboardHistory,PasteAccess}.swift Tools/PerformanceChecks/ClipboardCheck.swift \
-  -o "$CHECK_DIR/clipboard-check"
-"$CHECK_DIR/clipboard-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/Features/Media/{NowPlaying,MediaController}.swift \
-  Tools/PerformanceChecks/MediaArtworkCheck.swift -o "$CHECK_DIR/media-artwork-check"
-"$CHECK_DIR/media-artwork-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Focus/{EventStoreProvider,CalendarService}.swift \
-  Tools/PerformanceChecks/CalendarCheck.swift -o "$CHECK_DIR/calendar-check"
-"$CHECK_DIR/calendar-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/UI/IslandDesign.swift Sources/OpenIsland/Features/Mirror/CameraMirror.swift \
-  Tools/PerformanceChecks/CameraCheck.swift -o "$CHECK_DIR/camera-check"
-"$CHECK_DIR/camera-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/System/Preferences.swift Tools/PerformanceChecks/PreferencesCheck.swift -o "$CHECK_DIR/preferences-check"
-"$CHECK_DIR/preferences-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/Features/Media/{NowPlaying,ScriptedPlayerSource}.swift \
-  Tools/PerformanceChecks/ScriptedPlayerCheck.swift -o "$CHECK_DIR/scripted-player-check"
-"$CHECK_DIR/scripted-player-check"
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library -I "$CHECK_DIR" -L "$CHECK_DIR" -lIslandCore \
-  -Xlinker -rpath -Xlinker "$CHECK_DIR" \
-  Sources/OpenIsland/System/Preferences.swift Sources/OpenIsland/UI/{IslandDesign,PanelStage}.swift \
-  Tools/PerformanceChecks/PanelStageCheck.swift -o "$CHECK_DIR/panel-stage-check"
-"$CHECK_DIR/panel-stage-check"
-python3 Tools/PerformanceChecks/ResourceProbeCheck.py
+  $S/Features/Events/BluetoothConnectionMonitor.swift > "$CHECK_DIR/BluetoothConnectionMonitor.swift"
 
-python3 Tools/PerformanceChecks/TabBenchmarkReportCheck.py
+CHECKS=()
+build() { # ad, kaynaklar…
+  local name="$1"; shift
+  CHECKS+=("$name")
+  while [[ $(jobs -rp | wc -l) -ge 4 ]]; do sleep 0.1; done
+  swiftc "${SWIFT_FLAGS[@]}" -parse-as-library "${LINK[@]}" "$@" -o "$CHECK_DIR/$name" 2> "$CHECK_DIR/$name.log" &
+}
+swiftc "${SWIFT_FLAGS[@]}" $T/ProgressPublisher.swift -o "$CHECK_DIR/progress-publisher" || exit 1
+build performance $S/Features/Events/{TransferMonitor,NetworkMonitor}.swift $S/Island/IslandViewModel.swift $T/Main.swift
+build haptics $S/UI/IslandDesign.swift $S/Island/IslandViewModel.swift $T/HapticsCheck.swift
+build hover-exit $S/UI/IslandDesign.swift $S/Island/IslandViewModel.swift $S/System/Preferences.swift \
+  $S/Window/NotchPanel.swift $S/UI/PanelStage.swift $T/HoverExitCheck.swift
+build adapter $S/Features/Media/{NowPlaying,MediaRemoteAdapterSource}.swift $T/AdapterCheck.swift
+build bluetooth "$CHECK_DIR/BluetoothConnectionMonitor.swift" $T/BluetoothCheck.swift
+build waveform $S/UI/{IslandDesign,WaveformView}.swift $T/WaveformCheck.swift
+build marquee $S/UI/MarqueeView.swift $T/MarqueeCheck.swift
+build time-progress $S/UI/TimeProgressView.swift $T/TimeProgressCheck.swift
+build canvas $S/UI/{IslandDesign,IslandShape}.swift $T/CanvasCheck.swift
+build reminders $S/Features/Focus/{EventStoreProvider,RemindersService}.swift $T/RemindersCheck.swift
+build reminders-fetch $S/Features/Focus/RemindersService.swift $T/RemindersFetchCheck.swift
+build reminders-snapshot $S/Features/Focus/RemindersService.swift $T/RemindersSnapshotCheck.swift
+build permissions $S/System/PermissionsCenter.swift $T/PermissionsCheck.swift
+build clipboard $S/Features/Clipboard/{ClipboardHistory,PasteAccess}.swift $T/ClipboardCheck.swift
+build media-artwork $S/Features/Media/{NowPlaying,MediaController}.swift $T/MediaArtworkCheck.swift
+build calendar $S/Features/Focus/{EventStoreProvider,CalendarService}.swift $T/CalendarCheck.swift
+build camera $S/UI/IslandDesign.swift $S/Features/Mirror/CameraMirror.swift $T/CameraCheck.swift
+build preferences $S/System/Preferences.swift $T/PreferencesCheck.swift
+build scripted-player $S/Features/Media/{NowPlaying,ScriptedPlayerSource}.swift $T/ScriptedPlayerCheck.swift
+build panel-stage $S/System/Preferences.swift $S/UI/{IslandDesign,PanelStage}.swift $T/PanelStageCheck.swift
+build shortcuts $S/Features/Notes/NotesStore.swift $S/Features/Clipboard/PasteAccess.swift $T/ShortcutsCheck.swift
+wait
 
-python3 Tools/PerformanceChecks/ProcessMatrixProbeCheck.py
-swiftc "${SWIFT_FLAGS[@]}" -parse-as-library \
-  Sources/OpenIsland/Features/Notes/NotesStore.swift Sources/OpenIsland/Features/Clipboard/PasteAccess.swift Tools/PerformanceChecks/ShortcutsCheck.swift \
-  -o "$CHECK_DIR/shortcuts-check"
-"$CHECK_DIR/shortcuts-check"
+FAILED=()
+for name in "${CHECKS[@]}"; do
+  if [[ ! -x "$CHECK_DIR/$name" ]]; then
+    grep -E 'error|warning' "$CHECK_DIR/$name.log" | head -8
+    FAILED+=("$name (derlenmedi)"); continue
+  fi
+  arguments=(); [[ $name == performance ]] && arguments=("$CHECK_DIR/progress-publisher")
+  "$CHECK_DIR/$name" ${arguments[@]+"${arguments[@]}"} || FAILED+=("$name")
+done
+for name in ResourceProbeCheck TabBenchmarkReportCheck ProcessMatrixProbeCheck; do
+  python3 $T/$name.py || FAILED+=("$name")
+done
+if [[ ${#FAILED[@]} -gt 0 ]]; then printf 'BAŞARISIZ: %s\n' "${FAILED[@]}"; exit 1; fi
+echo "✅ ${#CHECKS[@]} denetim geçti"

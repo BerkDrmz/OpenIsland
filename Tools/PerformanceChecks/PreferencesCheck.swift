@@ -28,7 +28,7 @@ enum LifecycleLog { static func note(_ message: String) {} }
         precondition(calls == 2, "Unchanged keys must not reapply preferences")
         let keys: [WritableKeyPath<Preferences, Bool>] = [\.hapticsEnabled, \.energySaving, \.albumColoredPulse,
             \.batteryNotices, \.networkNotices, \.displayNotices, \.audioDeviceNotices, \.trackChangeNotices,
-            \.meetingReminders, \.globalHotKey, \.unlockNotices, \.clipboardHistoryEnabled, \.gesturesEnabled,
+            \.meetingReminders, \.notchLight, \.globalHotKey, \.unlockNotices, \.clipboardHistoryEnabled, \.gesturesEnabled,
             \.transferActivity, \.focusModule, \.notesModule, \.mirrorModule]
         var ref = preferences
         for key in keys {

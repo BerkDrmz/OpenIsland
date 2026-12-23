@@ -41,14 +41,10 @@ struct WaveformCheck {
             precondition(values.allSatisfy { $0 >= 3.5 && $0 <= 18 })
             precondition(bar.position.y == 9)
         }
-        // Model a pulse whose entry has completed. Repeated morph layouts must
-        // retain its clock and avoid five new settle animations per layout.
-        let settledBegin = CACurrentMediaTime() - 2
-        for bar in bars {
-            let pulse = bar.animation(forKey: "pulse")!.copy() as! CAAnimation
-            pulse.beginTime = settledBegin
-            bar.add(pulse, forKey: "pulse")
-        }
+        // Let the entry finish for real: repeated morph layouts must then retain the
+        // clock and avoid five new settle animations per layout.
+        Thread.sleep(forTimeInterval: CompactPulse.settleDuration + 0.1)
+        let settledBegin = bars[0].animation(forKey: "pulse")!.beginTime
         for index in 0..<1000 {
             view.frame.size = index.isMultiple(of: 2) ? CGSize(width: 23, height: 12) : CGSize(width: 34, height: 18)
             view.layout()
