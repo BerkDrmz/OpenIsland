@@ -341,6 +341,17 @@ enum SettingsContent {
                 SettingsCaptionRow { p.launchAtLoginError },
                 toggle(p, "Demo modu (ekran kaydı ve sunum)", \.demoMode, symbol: "play.rectangle.fill", tint: .systemPurple),
             ], dynamicFooter: { "Demo modunda ada kendiliğinden kapanmaz, duraklatılan müzik kanatta kalır ve tam ekranda da görünür. Adayı kapatmak için ona sağ tıkla\(p.globalHotKey ? p.shortcuts[.toggle].map { " veya " + $0.displayText + " kısayolunu kullan" } ?? "" : ""); demo modu da aynı menüden açılıp kapanır. Saklanmaz: uygulama yeniden açılınca kapalı başlar." }),
+            SettingsSection(header: "Güncelleme", rows: [
+                SettingsToggleRow("Yeni sürümü günde bir kez denetle", symbol: "arrow.triangle.2.circlepath", tint: .systemBlue,
+                                  detail: "Açılışta ve uyanmada GitHub'daki sürüm sayfasına bakar. Kendiliğinden indirme ya da kurma yapmaz.",
+                                  get: { p.checksForUpdates }, set: {
+                                      p.checksForUpdates = $0
+                                      environment.updates.checkIfDue(enabled: $0)
+                                  }),
+                SettingsStatusRow(symbol: "shippingbox.fill", tint: .systemGray, source: { updateContent(environment.updates) }) {
+                    if case .available = environment.updates.state { environment.updates.openRelease() } else { environment.updates.checkNow() }
+                },
+            ]),
         ])
         SettingsActivation.observe(form) { p.refreshLaunchAtLogin() }
         return form
@@ -480,6 +491,21 @@ enum SettingsContent {
         case .notGranted: "Ayarları Aç"
         case .unavailable: "Yeniden Dene"
         }
+    }
+
+    private static func updateContent(_ updates: UpdateChecker) -> SettingsStatusRow.Content {
+        let detail: String, status: String, symbol: String, action: String
+        switch updates.state {
+        case .idle: (detail, status, symbol, action) = ("Henüz denetlenmedi.", "", "minus.circle", "Şimdi denetle")
+        case .checking: (detail, status, symbol, action) = ("GitHub'a bakılıyor.", "Denetleniyor", "clock", "Şimdi denetle")
+        case .upToDate: (detail, status, symbol, action) = ("Daha yeni bir sürüm yayımlanmamış.", "Güncel", "checkmark.circle.fill", "Yeniden denetle")
+        case .available(let release):
+            (detail, status, symbol, action) = ("\(release.version) sürümü yayımlandı.", "Yeni sürüm", "arrow.down.circle.fill", "Sayfasını aç")
+        case .failed:
+            (detail, status, symbol, action) = ("GitHub'a ulaşılamadı. İnternet bağlantısını denetle.", "Ulaşılamadı", "exclamationmark.circle", "Yeniden dene")
+        }
+        return SettingsStatusRow.Content(title: "OpenIsland \(updates.currentVersion)", detail: detail, status: status, symbol: symbol,
+                                         positive: updates.state == .upToDate, action: action, waiting: false)
     }
 
     private static func spaceContent(_ status: SpacePresentationStatus) -> SettingsStatusRow.Content {

@@ -31,7 +31,10 @@ import IslandCore
         for text in ["#F5A623", "Merhaba dünya", "https://github.com/BerkDrmz/OpenIsland"] {
             env.clipboard.copy(ClipItem(content: .text(text), date: Date(), sourceApp: "Örnek"))
         }
-        let metrics = NotchMetrics(notchSize: CGSize(width: 192, height: 33.5), style: .notch, scale: 2)
+        var metrics = NotchMetrics(notchSize: CGSize(width: 192, height: 33.5), style: .notch, scale: 2)
+        metrics.tabStripHeight = IslandLayoutEngine.TabStrip.totalHeight
+        metrics.usesNotchLight = true
+        metrics.showsNoticeActions = true
         let model = IslandViewModel(metrics: metrics, configuration: .init(), hapticPerformer: { _ in })
         model.hapticsEnabled = false; model.motionStyle = .expressive
         model.send(.demoModeChanged(isOn: true))

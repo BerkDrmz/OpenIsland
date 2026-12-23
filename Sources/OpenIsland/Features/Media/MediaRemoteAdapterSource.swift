@@ -2,19 +2,19 @@ import Foundation
 
 /// macOS 15.4+ için web oynatıcı dahil sistem geneli "Şimdi Çalıyor" kaynağı.
 ///
-/// [ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3) Apple imzalı
-/// `/usr/bin/perl` (bundle ID `com.apple.perl*`) içinde küçük bir framework yükler; MediaRemote bu
-/// süreci yetkili sayar. Adapter `stream` modunda satır başına bir JSON yazar:
-/// `{"type":"data","diff":true,"payload":{...}}`. Paketleme: `Vendor/MediaRemoteAdapter/`
-/// altına `mediaremote-adapter.pl` ve `MediaRemoteAdapter.framework` koyun (bkz. README).
+/// Bilgiyi okuma Apple imzalı süreçlerle sınırlıdır. `Support/MediaBridge` kitaplığı, sistemin `/usr/bin/perl`ü içinde
+/// çalışır (yöntem: ungive/mediaremote-adapter; kod bu projenindir) ve `stream` modunda satır başına bir JSON yazar:
+/// `{"type":"data","diff":true,"payload":{...}}`. Yalnız bildirimle uyanır; OpenIsland kapanınca kapanır.
+/// Paketleme: `Scripts/build-media-bridge.sh`.
 @MainActor
 final class MediaRemoteAdapterSource: MediaSource {
     struct Paths {
         let script: URL
-        let framework: URL
+        let library: URL
     }
 
-    let id = "mediaremote-adapter"
+    static let sourceID = "media-bridge"
+    let id = MediaRemoteAdapterSource.sourceID
     let isSystemWide = true
     var onUpdate: ((NowPlayingInfo?) -> Void)?
 
@@ -33,12 +33,12 @@ final class MediaRemoteAdapterSource: MediaSource {
     }
 
     static func bundledPaths() -> Paths? {
-        guard let base = Bundle.main.resourceURL?.appendingPathComponent("MediaRemoteAdapter") else { return nil }
-        let script = base.appendingPathComponent("mediaremote-adapter.pl")
-        let framework = base.appendingPathComponent("MediaRemoteAdapter.framework")
+        guard let base = Bundle.main.resourceURL?.appendingPathComponent("MediaBridge") else { return nil }
+        let script = base.appendingPathComponent("media-bridge.pl")
+        let library = base.appendingPathComponent("MediaBridge.dylib")
         let fm = FileManager.default
-        guard fm.fileExists(atPath: script.path), fm.fileExists(atPath: framework.path) else { return nil }
-        return Paths(script: script, framework: framework)
+        guard fm.fileExists(atPath: script.path), fm.fileExists(atPath: library.path) else { return nil }
+        return Paths(script: script, library: library)
     }
 
     func start() {
@@ -73,7 +73,7 @@ final class MediaRemoteAdapterSource: MediaSource {
             streamHandle?.readabilityHandler = nil
             streamHandle = nil
             process.terminationHandler = nil
-            NSLog("[OpenIsland] mediaremote-adapter başlatılamadı: \(error)")
+            NSLog("[OpenIsland] medya köprüsü başlatılamadı: \(error)")
         }
     }
 
@@ -104,7 +104,7 @@ final class MediaRemoteAdapterSource: MediaSource {
     private func makeProcess(arguments: [String]) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = [paths.script.path, paths.framework.path] + arguments
+        process.arguments = [paths.script.path, paths.library.path] + arguments
         process.standardError = FileHandle.nullDevice
         process.qualityOfService = .utility
         return process
@@ -170,11 +170,13 @@ final class MediaRemoteAdapterSource: MediaSource {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               object["type"] as? String == "data" else { return }
 
-        guard let incoming = object["payload"] as? [String: Any] else {
+        guard var incoming = object["payload"] as? [String: Any] else {
             payload = [:] // `payload: null` → hiçbir şey çalmıyor
             onUpdate?(nil)
             return
         }
+        // Kapak bir kez çözülür; her konum güncellemesinde yeniden çözülmez.
+        if let text = incoming["artworkData"] as? String { incoming["artworkData"] = Data(base64Encoded: text) ?? NSNull() as Any }
         if object["diff"] as? Bool == true {
             for (key, value) in incoming {
                 if value is NSNull { payload.removeValue(forKey: key) } else { payload[key] = value }
@@ -188,6 +190,7 @@ final class MediaRemoteAdapterSource: MediaSource {
     static func parse(_ payload: [String: Any]) -> NowPlayingInfo? {
         guard let title = payload["title"] as? String, !title.isEmpty else { return nil }
         let playing = payload["playing"] as? Bool ?? false
+        let rate = payload["playbackRate"] as? Double ?? 0
         return NowPlayingInfo(
             title: title,
             artist: payload["artist"] as? String ?? "",
@@ -195,9 +198,9 @@ final class MediaRemoteAdapterSource: MediaSource {
             duration: payload["duration"] as? Double ?? 0,
             elapsed: payload["elapsedTime"] as? Double ?? 0,
             timestamp: parseDate(payload["timestamp"]) ?? Date(),
-            playbackRate: payload["playbackRate"] as? Double ?? (playing ? 1 : 0),
+            playbackRate: playing && rate <= 0 ? 1 : rate,
             isPlaying: playing,
-            artworkData: (payload["artworkData"] as? String).flatMap { Data(base64Encoded: $0) },
+            artworkData: payload["artworkData"] as? Data,
             // Web oynatıcılarda çalan süreç tarayıcının yardımcısı olabilir; öne getirilecek olan üst uygulamadır.
             bundleIdentifier: payload["parentApplicationBundleIdentifier"] as? String ?? payload["bundleIdentifier"] as? String
         )

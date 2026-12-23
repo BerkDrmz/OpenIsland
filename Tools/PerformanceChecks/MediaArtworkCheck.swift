@@ -153,6 +153,16 @@ import SwiftUI
         music.onUpdate?(musicPaused)
         controller.synchronizePosition()
         precondition(music.positionSyncs == 1, "Paused source was asked to read")
+        // The system-wide source repeats what Spotify's own source reports: the copy is ignored, a browser is not.
+        func reported(_ title: String, by bundle: String?, playing: Bool) -> NowPlayingInfo {
+            .init(title: title, artist: "", album: "", duration: 10, elapsed: 0, timestamp: Date(), playbackRate: playing ? 1 : 0,
+                  isPlaying: playing, artworkData: nil, bundleIdentifier: bundle)
+        }
+        let copy1 = reported("song", by: "player", playing: true), own = reported("song", by: "player", playing: true)
+        precondition(MediaController.choose([("wide", copy1), ("player", own)], active: nil)?.0 == "player")
+        precondition(MediaController.choose([("wide", copy1)], active: nil)?.0 == "wide", "No dedicated source: the system-wide one is used")
+        let web = reported("video", by: "browser", playing: true), idle = reported("song", by: "player", playing: false)
+        precondition(MediaController.choose([("wide", web), ("player", idle)], active: "player")?.0 == "wide", "A playing web player wins over a paused one")
         controller.stop()
         print("PASS: MediaController source switch: watch fan-out, active-only position reads, two-screen watch count, paused no-read")
         print("PASS: real MediaController reuses identical cover + colors across 500 tracks; equal-length replacement, independent equal bytes, pause, controls, missing/invalid artwork, recovery, session clear, and track notifications preserved")

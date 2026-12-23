@@ -185,6 +185,40 @@ struct MeetingRulesTests {
     }
 }
 
+@Suite("Güncelleme denetimi")
+struct UpdateRulesTests {
+    @Test func versionsCompareByNumberNotText() {
+        #expect(UpdateRules.isNewer("v1.10.0", than: "1.9.3"))
+        #expect(UpdateRules.isNewer("2", than: "1.9.9"))
+        #expect(!UpdateRules.isNewer("1.0", than: "1.0.0"))
+        #expect(!UpdateRules.isNewer("0.9", than: "1.0"))
+        #expect(!UpdateRules.isNewer("1.1-beta", than: "1.0"))
+        #expect(!UpdateRules.isNewer("", than: "1.0"))
+    }
+
+    @Test func onlyThisProjectsReleasePageIsAccepted() {
+        func parse(_ tag: String, _ page: String, _ more: String = "") -> UpdateRules.Release? {
+            UpdateRules.release(from: Data("{\"tag_name\":\"\(tag)\",\"html_url\":\"\(page)\"\(more)}".utf8))
+        }
+        let page = "https://github.com/BerkDrmz/OpenIsland/releases/tag/v1.2"
+        #expect(parse("v1.2", page)?.version == "1.2")
+        #expect(parse("v1.2", page, ",\"prerelease\":true") == nil)
+        #expect(parse("v1.2", page, ",\"draft\":true") == nil)
+        #expect(parse("v1.2", "https://github.com.ornek.com/BerkDrmz/OpenIsland/releases/tag/v1.2") == nil)
+        #expect(parse("v1.2", "https://github.com/baskasi/OpenIsland/releases/tag/v1.2") == nil)
+        #expect(parse("v1.2", "http://github.com/BerkDrmz/OpenIsland/releases/tag/v1.2") == nil)
+        #expect(UpdateRules.release(from: Data("{}".utf8)) == nil)
+    }
+
+    @Test func checksAtMostOncePerDay() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(UpdateRules.isDue(last: nil, now: now))
+        #expect(!UpdateRules.isDue(last: now.addingTimeInterval(-3600), now: now))
+        #expect(UpdateRules.isDue(last: now.addingTimeInterval(-86_400), now: now))
+        #expect(UpdateRules.isDue(last: now.addingTimeInterval(500), now: now), "Saat geri alındıysa kilitlenmez")
+    }
+}
+
 @Suite("Kısayollar")
 struct KeyShortcutTests {
     @Test func bareKeysAreRejected() {

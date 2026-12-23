@@ -131,6 +131,7 @@ private struct GeneralSettings: View {
                 if let error = preferences.launchAtLoginError {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle("Yeni sürümü günde bir kez denetle", isOn: $preferences.checksForUpdates)
                 Toggle("Demo modu (ekran kaydı ve sunum)", isOn: $preferences.demoMode)
             } header: {
                 Text("Sistem")

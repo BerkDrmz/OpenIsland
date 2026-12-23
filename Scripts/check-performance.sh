@@ -42,6 +42,7 @@ build preferences $S/System/Preferences.swift $T/PreferencesCheck.swift
 build scripted-player $S/Features/Media/{NowPlaying,ScriptedPlayerSource}.swift $T/ScriptedPlayerCheck.swift
 build panel-stage $S/System/Preferences.swift $S/UI/{IslandDesign,PanelStage}.swift $T/PanelStageCheck.swift
 build shortcuts $S/Features/Notes/NotesStore.swift $S/Features/Clipboard/PasteAccess.swift $T/ShortcutsCheck.swift
+build updates $S/System/Preferences.swift $S/Features/Updates/UpdateChecker.swift $T/UpdateCheck.swift
 wait
 
 FAILED=()

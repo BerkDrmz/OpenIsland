@@ -34,6 +34,7 @@ final class AppEnvironment {
     let hotKey = HotKeyService()
     let fullscreen = FullscreenMonitor()
     let lifecycle = SystemLifecycleMonitor()
+    let updates = UpdateChecker()
     /// Düşük Güç Modu ve ısı durumu (pil tasarrufu).
     let energy = EnergyStateMonitor()
     /// Sistem arayüzleri (Quick Look, AirDrop, dosya seçici) açıkken adayı açık tutar.
@@ -94,6 +95,7 @@ final class AppEnvironment {
         focusTimer.shutdown()
         focusHistory.flush()
         SpacePresentationController.shared.tearDown()
+        updates.stop()
         media.stop()
         mirror.stop()
         hud.setObservesVolume(false)

@@ -94,7 +94,7 @@ cask, Sparkle ile güncelleme) şeklindedir. Hardened Runtime açıktır; notari
 
 | Framework | Sembol | Kullanım | Risk / Yedek |
 |---|---|---|---|
-| **MediaRemote** | `MRMediaRemoteGetNowPlayingInfo`, `…RegisterForNowPlayingNotifications`, `…SendCommand`, `…SetElapsedTime` | Sistem geneli "Şimdi Çalıyor" (web oynatıcılar dahil) | **macOS 15.4+**: bilgi okuma `com.apple.*` dışı süreçlere kapalı → `mediaremote-adapter` (Apple imzalı `/usr/bin/perl` içinde çalışır). Komut gönderme hâlâ çalışır. Son yedek: Spotify/Müzik AppleScript |
+| **MediaRemote** | `MRMediaRemoteGetNowPlayingInfo`, `…RegisterForNowPlayingNotifications`, `…SendCommand`, `…SetElapsedTime` | Sistem geneli "Şimdi Çalıyor" (web oynatıcılar dahil) | **macOS 15.4+**: bilgi okuma `com.apple.*` dışı süreçlere kapalı → `Support/MediaBridge` (Apple imzalı `/usr/bin/perl` içinde çalışır). Komut gönderme hâlâ çalışır. Son yedek: Spotify/Müzik AppleScript |
 | **SkyLight** | `SLSMainConnectionID`, `SLSSpaceCreate`, `SLSShowSpaces`, `SLSAdd/RemoveWindowsFromSpaces`, `SLSHideSpaces`, `SLSSpaceDestroy`; doğrulama için `SLSCopySpacesForWindows` (CGS önekli adlar yedek) | `PrivateSpaceProvider`: adanın pencereleri Dock'un yönetmediği bir Space'te, Space/tam ekran geçiş animasyonuna katılmaz (§4.1.1). Uygulamada Space ile ilgili private sembollerin tamamı bu tek dosyada | Sembol yoksa, pencere ekranda görünmüyorsa veya hâlâ kayan bir Space'in üyesiyse `SpacePresentationController` public sağlayıcıya düşer (görünür, geçişte kayar); durum Ayarlar'da görünür, uyanma/kilit açma/ekran değişiminde yeniden denenir |
 
 Uygulamada yalnızca **iki** private framework vardır: SkyLight (Space yalıtımı) ve MediaRemote (Şimdi Çalıyor).
@@ -427,9 +427,10 @@ Görsel panel (tuval) 766 × 258 → 766 × 244 → 758 × 240 pt.
 ## 6. Özellikler — sistem düzeyinde uygulama
 
 ### 6.1 Medya + ses nabzı
-- **Kaynak zinciri** (`MediaController`): `MediaRemoteAdapterSource` (paketlendiyse) →
-  `MediaRemoteSource` (macOS < 15.4) → `ScriptedPlayerSource` (Spotify, Müzik). Çalan kaynak
-  duraklatılmış olana, sistem geneli kaynak uygulamaya özel olana üstün gelir. Komutlar aktif
+- **Kaynak zinciri** (`MediaController`): `MediaRemoteSource` (macOS < 15.4) ya da
+  `MediaRemoteAdapterSource` (macOS 15.4+) → `ScriptedPlayerSource` (Spotify, Müzik). Çalan kaynak
+  duraklatılmış olana üstün gelir; sistem geneli kaynağın Spotify/Müzik için verdiği kopya, o oynatıcının kendi kaynağı
+  varken sayılmaz. Komutlar aktif
   kaynağa; kaynak yoksa `MRMediaRemoteSendCommand`'a gider (herhangi bir oynatıcı).
 - **Spotify/Müzik**: `com.spotify.client.PlaybackStateChanged` / `com.apple.Music.playerInfo`
   dağıtık bildirimleri + tek Apple Event'le `{ad, sanatçı, albüm, süre, konum, durum}`. Kapak:
@@ -669,7 +670,7 @@ Bu eski ölçümler belirli deneme koşullarının sonuçlarıdır; tüm cihazla
   kullanımdan kalkmış API kullanımı 0. Sürüm dallanması yalnızca iki yerde (`#available(macOS 15.4, *)`, pano gizliliği).
 - MediaRemote okuma macOS 27'de üçüncü taraf süreçlere kapalı (Spotify çalarken 0 anahtar döndü). Adaptör paketli
   değilse doğrudan okuma kaynağı hiç kurulmaz (ölü yol çalışmaz); Spotify ve Müzik AppleScript ile okunur, web
-  oynatıcılar için `Vendor/MediaRemoteAdapter` gerekir (README).
+  oynatıcılar için `Support/MediaBridge` kullanılır.
 - SkyLight Space yalıtımı macOS 27'de çalışıyor: masaüstü ↔ tam ekran, tam ekrana giriş/çıkış ve yeni açılışta 0,0 pt.
 - Boşta (müzik duraklatılmış veya çalarken): %0,0 CPU, 30 sn'de 0 uyanma, 41–42 MB, 3–4 iş parçacığı. Sürekli
   aç-kapa sırasında uygulama çekirdeğin ~%15–26'sı. Bu geçmiş profilin Path.union darboğazı daha sonra
@@ -715,7 +716,7 @@ Bu eski ölçümler belirli deneme koşullarının sonuçlarıdır; tüm cihazla
 | Anımsatıcılar | **Tamam**: bugünkü liste, tamamlama, ekleme (EventKit) |
 | Medya arka uç sağlığı | **Tamam**: `BackendHealth` — sağlıklı / geçici olarak kullanılamıyor (üstel geri çekilme) / desteklenmiyor; uyanmada sıfırlanır |
 | Harici monitör parlaklığı (DDC/CI) | **Değerlendirildi, uygulanmadı.** Private `IOAVService` I²C; monitör, kablo ve dock'a göre sessizce başarısız olabilir, bazı monitörlerde NVRAM yıpranması riski var. Parlaklık tuşları harici ekranda macOS'a bırakılır. Uygulanırsa: ekran başına `ManagedLevelControl`, yazma sonrası okuma doğrulaması, 3 hatada kalıcı devre dışı |
-| macOS 15.4+ web oynatıcılar | `mediaremote-adapter` paketlenmeli (README); Apple kısıtlamayı genişletirse AppleScript yedeği kalır |
+| macOS 15.4+ web oynatıcılar | `Support/MediaBridge` pakettedir; Apple kısıtlamayı genişletirse AppleScript yedeği kalır |
 | Otomatik güncelleme | **Planlandı**: Sparkle 2 (aşağıda) |
 | Yerelleştirme | String Catalog (`.xcstrings`); şu an arayüz Türkçe |
 

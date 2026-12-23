@@ -59,11 +59,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/OpenIsland" "$APP/Contents/MacOS/OpenIsland"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 
-# İsteğe bağlı: macOS 15.4+ için web oynatıcı desteği (bkz. README → MediaRemote).
-if [[ -d Vendor/MediaRemoteAdapter ]]; then
-  cp -R Vendor/MediaRemoteAdapter "$APP/Contents/Resources/MediaRemoteAdapter"
-  codesign --force --sign "$IDENTITY" "$APP/Contents/Resources/MediaRemoteAdapter/MediaRemoteAdapter.framework"
-fi
+# macOS 15.4+ için web oynatıcı desteği.
+Scripts/build-media-bridge.sh "$APP/Contents/Resources" "$IDENTITY"
 
 # Notarizasyon güvenli zaman damgası ister (Developer ID); geliştirme imzasında ağ çağrısı yapılmaz.
 TIMESTAMP="--timestamp=none"

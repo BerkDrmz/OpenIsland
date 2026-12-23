@@ -79,6 +79,7 @@ final class IslandCoordinator {
         env.audioOutput.start()
         if env.preferences.audioDeviceNotices { env.bluetooth.start() }
         env.lifecycle.start()
+        env.updates.checkIfDue(enabled: env.preferences.checksForUpdates)
         env.preferences.enableLaunchAtLoginOnFirstRun()
         env.energy.onChange = { [weak self] in self?.applyPreferences() }
         env.energy.start()
@@ -278,6 +279,7 @@ final class IslandCoordinator {
             env.media.recover()
             env.system.recover()
             env.focusTimer.reconcileDeadline()
+            env.updates.checkIfDue(enabled: env.preferences.checksForUpdates)
             self?.reconcileScreens()
             self?.triggerUnlockNotice()
         }

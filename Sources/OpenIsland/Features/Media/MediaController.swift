@@ -46,10 +46,10 @@ final class MediaController {
 
     func start() {
         guard sources.isEmpty else { return }
-        if let paths = MediaRemoteAdapterSource.bundledPaths() {
+        if MediaRemote.canReadNowPlayingDirectly {
+            sources.append(MediaRemoteSource()) // ayrı süreç gerekmez
+        } else if let paths = MediaRemoteAdapterSource.bundledPaths() {
             sources.append(MediaRemoteAdapterSource(paths: paths))
-        } else if MediaRemote.canReadNowPlayingDirectly {
-            sources.append(MediaRemoteSource())
         }
         sources.append(ScriptedPlayerSource(player: ScriptedPlayerSource.spotify))
         sources.append(ScriptedPlayerSource(player: ScriptedPlayerSource.music))
@@ -161,9 +161,7 @@ final class MediaController {
     private func receive(_ info: NowPlayingInfo?, from id: String) {
         latest[id] = info
         let candidates = sources.compactMap { source in latest[source.id].map { (source.id, $0) } }
-        let chosen = candidates.first { $0.1.isPlaying }
-            ?? candidates.first { $0.0 == activeSourceID }
-            ?? candidates.first
+        let chosen = Self.choose(candidates, active: activeSourceID)
 
         let wasPlaying = isPlaying
         let hadSession = nowPlaying != nil
@@ -177,6 +175,17 @@ final class MediaController {
         if let info = nowPlaying, info.isPlaying, let previousTrack, previousTrack != info.trackKey {
             onTrackChange?(info)
         }
+    }
+
+    /// Çalan öne geçer, sonra etkin kaynak. Spotify/Müzik'in kendi kaynağı varken sistem geneli kaynağın aynı uygulama
+    /// için verdiği kopya sayılmaz: iki kaynak arasında gidip gelme, çift parça bildirimi ve yeniden kapak çözme olmaz.
+    static func choose(_ candidates: [(String, NowPlayingInfo)], active: String?) -> (String, NowPlayingInfo)? {
+        let dedicated = Set(candidates.map(\.0))
+        let unique = candidates.filter { id, info in
+            guard let bundleID = info.bundleIdentifier, bundleID != id else { return true }
+            return !dedicated.contains(bundleID)
+        }
+        return unique.first { $0.1.isPlaying } ?? unique.first { $0.0 == active } ?? unique.first
     }
 
     private func updateArtwork(for info: NowPlayingInfo?) {

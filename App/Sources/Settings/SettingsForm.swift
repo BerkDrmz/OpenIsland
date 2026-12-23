@@ -676,6 +676,9 @@ final class SettingsStatusRow: SettingsRow {
         detailLabel.set(new.detail)
         if old?.status != new.status || old?.symbol != new.symbol || old?.positive != new.positive {
             status?.removeFromSuperview()
+            status = nil
+        }
+        if status == nil, !new.status.isEmpty {
             let label = IconLabelView(new.status, symbol: new.symbol, font: .systemFont(ofSize: 11, weight: .medium),
                                       color: new.positive ? .systemGreen : .secondaryLabelColor)
             label.setAccessibilityElement(false)

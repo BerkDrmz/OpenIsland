@@ -138,7 +138,7 @@ final class Preferences {
         }
     }
 
-    private static var runtimeDefaults: UserDefaults {
+    static var runtimeDefaults: UserDefaults {
         let environment = ProcessInfo.processInfo.environment
         if environment["OPENISLAND_DIAGNOSTICS"] != nil,
            let suite = environment["OPENISLAND_TEST_DEFAULTS"], !suite.isEmpty,

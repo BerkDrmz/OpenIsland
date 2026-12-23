@@ -12,20 +12,24 @@ Boşta gereksiz işlem yapmamaya odaklanır.
 
 | Özellik | Uygulama |
 |---|---|
-| Medya + ses nabzı | Spotify, Müzik, tarayıcılar (MediaRemote / adapter / AppleScript), albüm kapağı, tıklanıp sürüklenebilen süre çubuğu (desteklemeyen kaynakta salt okunur), ses kaydetmeyen ve analiz etmeyen, Core Animation ile çalışan tahmini ve organik amber müzik nabzı, kapağa/başlığa tıklayınca çalan uygulamaya geçiş |
+| Medya + ses nabzı | Spotify, Müzik ve tarayıcıdaki oynatıcılar, albüm kapağı, tıklanıp sürüklenebilen süre çubuğu (desteklemeyen kaynakta salt okunur), ses kaydetmeyen ve analiz etmeyen, Core Animation ile çalışan tahmini ve organik amber müzik nabzı, kapağa/başlığa tıklayınca çalan uygulamaya geçiş |
 | Ses göstergesi | Jest ve kaydırıcıyla yapılan ses değişimi adada görünür; ses, parlaklık ve klavye ışığı tuşları macOS'un kendi göstergesine bırakılır (tuş yakalama ve parlaklık için private çerçeve yok) |
 | Quick Mirror | FaceTime kamerası, aynalı daire önizleme |
-| Hover ile açılma | Ön ayarlar: Kapalı / Hızlı (60 ms) / Normal (100 ms) / Rahat (250 ms); ayrılınca söner; ⌃⌥⌘I ile klavyeden, Esc ile kapanır |
-| Geçici bildirimler | Pil/şarj (adaptör, %20, %10, %100), AirPods/kulaklık bağlandı-ayrıldı, parça değişimi, toplantı hatırlatması, Pomodoro, indirme/aktarım sonucu, AirDrop, kilit açma, ağ yolu değişimi, harici ekran — tek sunum modeli, deterministik öncelik |
-| Canlı etkinlikler | Kanatlarda indirme/aktarım halkası ve yüzde (App Store dahil, macOS ilerleme yayını sağladığında), Pomodoro geri sayımı (kalan dakika; Ayarlar → Sistem entegrasyonu'ndan kapatılabilir, adanın boş bir yerine çift tıklayınca o çalışma için gizlenir), çalan müzik |
+| Hover ile açılma | Ön ayarlar: Kapalı / Hızlı (60 ms) / Normal (100 ms) / Rahat (250 ms); ayrılınca söner; klavye kısayoluyla (varsayılan ⌃⌥⌘I, değiştirilebilir) açılır, Esc ile kapanır |
+| Kısayollar | Ayarlar → Kısayollar: ana kısayol değiştirilir, istenen sekmeye ayrı kısayol verilir; başka uygulamanın kullandığı kısayol açıkça bildirilir |
+| Geçici bildirimler | Pil/şarj (adaptör, %20, %10, %100), AirPods/kulaklık bağlandı-ayrıldı, parça değişimi, toplantı hatırlatması (Katıl / Sonra), Pomodoro (süre ekle), indirme/aktarım sonucu (Göster / Rafa koy), AirDrop, kilit açma, ağ yolu değişimi, harici ekran — tek sunum modeli, deterministik öncelik |
+| Çentik ışığı | Kapalıyken ilerleme, çentiğin çevresindeki ince çizgide görünür: indirme/aktarım, yaklaşan toplantı, Pomodoro, çalan müzik (bu öncelikle). Ayarlar → Ada → **Kapalıyken ilerleme**’den eski kanat görünümüne dönülebilir; çentiksiz ekranlarda hep kanatlar kullanılır |
+| Odak geçmişi | Odak sekmesinde bugünün ve haftanın toplamı ile gün gün çubuklar; kayıtlar yalnız bu Mac’te tutulur |
+| Takvim | Gösterilecek takvimler ve hatırlatma süresi (1–15 dk) seçilir; tekrarlanan etkinliklerin her tekrarı hatırlatılır; etkinlikte **Katıl** bilinen toplantı sitelerini açar |
+| Pano geçmişi | Metin, dosya ve **tam boyutlu görsel**; arama, sabitleme, uygulama hariç tutma, süreyle silme (gün / hafta / ay). Dosyaları yalnız kullanıcı hesabı okuyabilir, şifrelenmez; parola yöneticilerinin işaretlediği içerik kaydedilmez |
 | Dosya rafı | Çift bölge (raf + AirDrop), çoklu seçim, Quick Look, topluca sürükleme, yeniden açılışta kalıcı, Fotoğraflar/Mail'den file promise; dosya işlemleri: Zip'le, Arşivi aç, Resmi sıkıştır, Yolu kopyala |
-| Araçlar | Pano geçmişi + bağlantıdan indirme, Pomodoro, takvim (etkinlik → Takvim'de açılır, Katıl → toplantı), Apple Anımsatıcılar (bugün, tamamla, ekle; başlık → Anımsatıcılar), Quick Notes, uygulama/bağlantı/Shortcuts başlatıcı; isteğe bağlı kaldırıcı ve önbellek temizleyici |
+| Araçlar | Bağlantıdan indirme, Pomodoro, takvim, Apple Anımsatıcılar (bugün, tamamla, ekle; başlık → Anımsatıcılar), Quick Notes, uygulama/bağlantı/Shortcuts başlatıcı; isteğe bağlı kaldırıcı ve önbellek temizleyici |
 | Sistem | Eşit yükseklikte CPU/GPU, bellek ve ekran kontrol sütunları; disklerin kullanılabilir alanı. Sıcaklık, eşleşen sensör grubunun son okumadaki en yüksek geçerli değeridir; ortalama veya geçmiş tepe tutulmaz. CPU/GPU sensör gruplaması belgelenmemiştir. Canlı ölçüm yalnızca sekme görünürken çalışır; desteklenmeyen sensörler değer uydurmadan gösterilir |
 | Ses Mikseri | Çıkış, sistem sesi ve mikrofon aygıtları; uygulama bazında ses seviyesi ve çıkış yönlendirme. macOS 14.2+ Core Audio desteği ve sistem sesi izni gerekir; ses dosyası kaydedilmez. Varsayılan seviyede ses işleme yolu kurulmaz |
-| Son pencerede çıkış | Ayarlar → Genel'den yönetilir. Erişilebilirlik izniyle son pencerenin kırmızı düğmesi uygulamadan normal çıkış ister; diğer pencereler, kaydetme uyarıları ve Finder korunur |
+| Son pencerede çıkış | Ayarlar → Sistem'den yönetilir. Erişilebilirlik izniyle son pencerenin kırmızı düğmesi uygulamadan normal çıkış ister; diğer pencereler, kaydetme uyarıları ve Finder korunur |
 | Bağlantıdan indirme | Pano'daki **İndir**: YouTube, Facebook, X ve TikTok video bağlantısı; **Video + ses / Yalnız video / Yalnız ses**, kaynakta gerçekten bulunan kaliteler (büyütme yok), yeniden kodlamadan birleştirme. YouTube için isteğe bağlı motor ilk kullanımda onayla indirilir — ayrıntılar aşağıda |
 | Bağlantı temizleme | Pano'daki bağlantıya sağ tık → **Takipsiz bağlantıyı kopyala**. Yalnızca tanımlı UTM/tıklama takip parametrelerini çevrimdışı kaldırır; asıl geçmiş kaydını ve diğer parametreleri korur. Bilinen imzalı/kimlik bilgili bağlantılar değiştirilmez; otomatik izleme veya ağ isteği yoktur |
-| Dock pencere önizlemeleri | Dock simgesine gelince yapay bekleme olmadan uygulamanın açık ve küçültülmüş pencere kartları açılır; küçük resimler hazır oldukça yüklenir; önizlemeye tıklayınca seçili pencereye geçilir. Ayarlar → Genel'den kapatılabilir. Erişilebilirlik ve ekran erişimi gerekir; gösterilen kartlar için tek kare alınır, ses/video/dosya kaydı ve boşta pencere taraması yapılmaz. Panel kapanınca görüntüler bırakılır |
+| Dock pencere önizlemeleri | Dock simgesine gelince yapay bekleme olmadan uygulamanın açık ve küçültülmüş pencere kartları açılır; küçük resimler hazır oldukça yüklenir; önizlemeye tıklayınca seçili pencereye geçilir. Ayarlar → Sistem'den kapatılabilir. Erişilebilirlik ve ekran erişimi gerekir; gösterilen kartlar için tek kare alınır, ses/video/dosya kaydı ve boşta pencere taraması yapılmaz. Panel kapanınca görüntüler bırakılır |
 | Jestler | İki parmak yatay: parça (yön ters çevrilebilir); dikey: ses |
 | Ada menüsü | Sağ tık: adayı aç/kapat, açık tut, demo modu (ekran kaydı için ada kendiliğinden kapanmaz), Ayarlar, Çık |
 | Çentiksiz ekranlar | Harici monitör ve çentiksiz Mac'lerde menü çubuğunun hemen altında yüzen ada |
@@ -33,6 +37,8 @@ Boşta gereksiz işlem yapmamaya odaklanır.
 | Ayarlar | Canlı ada önizlemesi (bu Mac'in ölçülen çentiğiyle), Hareket (Canlı ~0,25 sn açılış / Sakin / Azaltılmış), Nook düzeni (Sade / Dengeli / Üretkenlik), modül aç/kapa |
 | Albüm renginde nabız | Müzik nabzı çalan parçanın kapak rengini alır (siyah üzerinde okunur kalacak kadar açılır; gri kapakta amber); ayarla kapatılabilir |
 | Pil tasarrufu | Düşük Güç Modu açıkken veya Mac ısındığında müzik nabzı sabitlenir, hareket kısalır (ayarla kapatılabilir) |
+
+Sekmeler açık adanın altında, her görünümde aynı yerdedir ve tek tıkla açılır.
 
 Boşta düşük CPU kullanımı hedeflenir. Animasyonlar ve aktif özellikler işlem gerektirir;
 CPU, GPU ve pil tüketimi cihaz, macOS sürümü ve kullanım koşullarına göre değişir.
@@ -61,8 +67,8 @@ Ayrıntılı teknik mimari: [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md)
 |---|---|
 | ![Pano geçmişi ve İndir](Docs/images/island-clipboard.png) | ![Hızlı not ve başlatıcı](Docs/images/island-notes.png) |
 | Pano geçmişi ve **İndir** | Hızlı not ve uygulama başlatıcı |
-| ![Bağlantıdan indirme formu](Docs/images/link-download.png) | ![Dosya rafı](Docs/images/island-shelf.png) |
-| Bağlantıdan indirme: tür ve kalite | Dosya rafı |
+| ![Nook](Docs/images/island-nook.png) | ![Dosya rafı](Docs/images/island-shelf.png) |
+| Nook: medya, takvim, anımsatıcılar | Dosya rafı |
 
 <p align="center"><img src="Docs/images/settings.png" width="640" alt="Ayarlar penceresi"></p>
 
@@ -138,7 +144,7 @@ otomatik değiştirmez. Güncel AppKit girişi `App/Sources` altındadır; `Pack
 CODESIGN_IDENTITY="Developer ID Application: Ad Soyad (TEAMID)" ./App/build.sh
 ```
 
-Durum makinesi, yerleşim motoru, güç/tam ekran kuralları, özel API hata politikası ve müzik nabzı deseni testleri:
+Kural testleri (durum makinesi, yerleşim, pano, takvim, kısayol, güç/tam ekran kuralları, özel API hata politikası, müzik nabzı):
 
 ```bash
 swift test
@@ -157,12 +163,13 @@ swift test --skip-build -Xswiftc -plugin-path -Xswiftc /Library/Developer/Comman
 
 ## Bakım araçları
 
-Menü çubuğu → **Araçlar…**, adanın sağ tık menüsü veya Nook → Kısayollar başlığındaki araç simgesi aynı pencereyi açar. Adanın boyutu ve mevcut sekmeler korunur.
+Menü çubuğu → **Araçlar…**, adanın sağ tık menüsü veya Notlar → Başlatıcı başlığındaki araç simgesi aynı pencereyi açar. Adanın boyutu ve mevcut sekmeler korunur.
 
 - **Kaldırıcı:** `/Applications` ve `~/Applications` içindeki uygulamayı seçip **Kalıntıları tara**. Uygulama kimliğiyle eşleşen önbellek, tercihler, günlükler ve kaydedilmiş pencere durumu listelenir. Kişisel uygulama verileri ve yalnızca ada göre eşleşen klasörler ayrıca seçilir. Açık uygulamalar, OpenIsland, sistem uygulamaları, sembolik bağlantılar ve paylaşılan grup klasörleri kaldırılmaz. Ayrıcalıklı yardımcılar veya kimliği doğrulanamayan özel dizinler otomatik kaldırılmaz.
 - **Önbellek temizleyici:** yalnızca `~/Library/Caches` taranır. Başlangıçta hiçbir öğe seçili değildir. **Tümünü seç**, yalnızca temizlenebilen öğeleri seçer; açık uygulamalarla eşleşen bilinen önbellekler ve OpenIsland'in raf çalışma dosyaları korunur. Tanınmayan önbellekleri temizlemeden önce ilgili uygulamaları kapat. Seçilen dosyalar onaydan sonra **Çöp Sepeti'ne taşınır**, kalıcı silinmez. Alan kazanmak için Çöp Sepeti'ni kendin boşaltmalısın; APFS ve yeniden oluşan önbellekler nedeniyle gösterilen dosya boyutu ile kazanılan alan farklı olabilir.
+- **Depolama temizliği** (Sistem sekmesi → Depolama): eski önbellek dosyalarını **kalıcı olarak siler**, Çöp Sepeti’ne taşımaz; silmeden önce onay ister ve 100 GB boş alana ulaşınca durur. Büyük kişisel dosyalar yalnız listelenir.
 
-Tarama ana arayüzden ayrı, iptal edilebilir bir görevde yapılır; bölüm değişince tarama iptal edilir, pencere kapanınca görev ve iki çalışma durumu gözlemcisi bırakılır. Araçlar yalnızca Kaldırıcı ve Önbellek temizleyici içerir; uygulama güncelleme denetimi veya katalog ağı isteği bulunmaz. Timer ve sürekli disk taraması yoktur. Kullanıcı tarafından başlatılan dosya taramasının işlem ve disk maliyeti vardır.
+Tarama ana arayüzden ayrı, iptal edilebilir bir görevde yapılır; bölüm değişince tarama iptal edilir, pencere kapanınca görev ve iki çalışma durumu gözlemcisi bırakılır. Araçlar yalnızca Kaldırıcı ve Önbellek temizleyici içerir; başka uygulamaların güncellemesini denetlemez. Timer ve sürekli disk taraması yoktur. Kullanıcı tarafından başlatılan dosya taramasının işlem ve disk maliyeti vardır.
 
 Bakım kontrolü: `./Scripts/check-maintenance.sh`. İsteğe bağlı gerçek sürüm kaynağı kontrolü: `OPENISLAND_UPDATE_CHECK=1 ./Scripts/check-maintenance.sh` (Wireshark ve Xcode kuruluysa yalnızca sürüm bilgilerini okur).
 
@@ -174,7 +181,7 @@ Mevcut erişim izinleriyle üç geçici test penceresinde gerçek görüntü ve 
 ## İzinler
 
 Hiçbiri zorunlu değildir; izin verilmeyen özellik sessizce geriler. Menü çubuğundaki kapsül simgesi ›
-**Ayarlar… › Sistem Erişimi** sekmesi her iznin durumunu (İzin verildi / İzin verilmedi / Kullanımda
+**Ayarlar… › İzinler** sayfası her iznin durumunu (İzin verildi / İzin verilmedi / Kullanımda
 sorulur / Desteklenmiyor) ve nedenini gösterir:
 
 - **Erişilebilirlik**: Dock simgelerini/pencerelerini tanımak ve seçili pencereye geçmek, son pencerenin kırmızı düğmesinde normal çıkış istemek, ⌘C/⌘X pano olayları için.
@@ -184,21 +191,22 @@ sorulur / Desteklenmiyor) ve nedenini gösterir:
 - **Takvimler / Anımsatıcılar**: yaklaşan etkinlikler ve bugünkü anımsatıcılar için.
 - **Pano, Bildirimler**: pano geçmişi ve Pomodoro bildirimi için.
 
-## macOS 15.4+ ve web oynatıcılar (isteğe bağlı)
+## macOS 15.4+ ve web oynatıcılar
 
-Apple, macOS 15.4'ten itibaren "Şimdi Çalıyor" bilgisini üçüncü taraf uygulamalara kapattı.
-Spotify ve Müzik AppleScript ile her zaman çalışır. YouTube veya Safari gibi web oynatıcılar için
-[ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3) derleyin ve
-çıktıları şu yapıya koyun:
+Apple, macOS 15.4'ten itibaren "Şimdi Çalıyor" bilgisini yalnız kendi imzaladığı süreçlere veriyor. Spotify ve Müzik
+AppleScript ile okunur. Safari, Chrome ve YouTube gibi web oynatıcılar için pakette küçük bir kitaplık bulunur
+(`Support/MediaBridge`): sistemin `/usr/bin/perl` programının içinde çalışır, yalnız medya değişince uyanır, ağ
+kullanmaz ve OpenIsland kapanınca kapanır. Yöntem [ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)
+projesinde bulunmuştur; buradaki kod bu proje için yazılmıştır. Apple bu yolu kapatırsa Spotify ve Müzik çalışmayı sürdürür.
 
-```
-Vendor/MediaRemoteAdapter/
-├── mediaremote-adapter.pl
-└── MediaRemoteAdapter.framework
-```
+## Güncelleme ve dağıtım
 
-Bu otomatik paketleme eski `Scripts/build-app.sh` yoluna aittir. Güncel `App/build.sh`,
-bu isteğe bağlı adaptörü kopyalayıp imzalamaz; adaptörün bu AppKit paketinde hazır geldiği varsayılmamalıdır.
+Ayarlar → Sistem → **Güncelleme**: günde en çok bir kez GitHub’daki son sürüme bakar (varsayılan kapalı) ya da
+**Şimdi denetle** ile elle bakılır. Yeni sürümün sayfasını açar; kendiliğinden indirme veya kurma yapmaz.
+
+Apple onaylı paket `./Scripts/release.sh` ile üretilir; Apple Developer Program üyeliği ve Developer ID sertifikası
+gerekir. Hazırlık adımları betiğin başındadır. Her gönderimde kural testleri ve paket derlemesi GitHub Actions’ta çalışır
+(`.github/workflows/test.yml`).
 
 ## Proje yapısı
 
@@ -218,9 +226,9 @@ Sources/
     ├── Window/            NotchPanel (+ tracking area), ScreenManager, NotchWindowController
     ├── Island/            IslandViewModel (animasyon + efekt çalıştırıcı)
     ├── UI/                IslandDesign (token/yaylar), IslandShape, CA bileşenleri, görünümler
-    ├── Features/          Media, HUD, Shelf, Mirror, Clipboard, Focus, Notes, Gestures, Events
+    ├── Features/          Media, HUD, Shelf, Mirror, Clipboard, Focus, Notes, Gestures, Events, Updates
     └── System/            İzinler, ayarlar, yardımcılar
-Support/                   Info.plist, entitlements
+Support/                   Info.plist, entitlements, MediaBridge (web oynatıcılar)
 App/Sources/              Güncel AppKit + Core Animation arayüzü
 App/Tests/                Native UI ve animasyon kontrat kontrolleri
 App/build.sh              Güncel AppKit .app paketleme ve imzalama
