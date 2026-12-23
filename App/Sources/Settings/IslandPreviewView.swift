@@ -23,6 +23,8 @@ final class IslandPreviewView: FlippedView {
     private let expanded = CALayer()
     private var expandedParts: [CALayer] = []
     private let artwork = CAGradientLayer()
+    private let lightTrack = CAShapeLayer()
+    private let light = CAShapeLayer()
 
     private var progress = Spring(0)
     private var compactVisibility = Spring(1)
@@ -65,6 +67,15 @@ final class IslandPreviewView: FlippedView {
             compact.addSublayer(bar)
             bars.append(bar)
         }
+        for (line, end) in [(lightTrack, 1.0), (light, 0.4)] {
+            line.fillColor = nil
+            line.lineWidth = IslandLayoutEngine.NotchLight.lineWidth
+            line.lineCap = .round
+            line.strokeEnd = end
+            compact.addSublayer(line)
+        }
+        lightTrack.strokeColor = CGColor(gray: 1, alpha: 0.16)
+        light.strokeColor = CGColor(srgbRed: 0.95, green: 0.45, blue: 0.3, alpha: 1)
         [surface, compact, expanded, artwork].forEach(island.addSublayer)
         [gradient, band, island].forEach(root.addSublayer)
         expanded.opacity = 0
@@ -78,8 +89,11 @@ final class IslandPreviewView: FlippedView {
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
     private var metrics: NotchMetrics {
-        NotchMetrics(notchSize: notchSize, style: .notch, nookWidgetCount: preferences.nookLayout.widgetCount,
-                     expandedSurfaceSize: preferences.expandedSurfaceSize)
+        var metrics = NotchMetrics(notchSize: notchSize, style: .notch, nookWidgetCount: preferences.nookLayout.widgetCount,
+                                   expandedSurfaceSize: preferences.expandedSurfaceSize)
+        metrics.tabStripHeight = IslandLayoutEngine.TabStrip.totalHeight
+        metrics.usesNotchLight = preferences.notchLight
+        return metrics
     }
 
     private var style: MotionStyle { AppMotion.effectiveStyle(preferences.motionStyle) }
@@ -175,7 +189,8 @@ final class IslandPreviewView: FlippedView {
         let top = m.notchSize.height + IslandLayoutEngine.headerGap
         let inset = IslandLayoutEngine.contentSideInset(for: layout, style: m.style, size: m.expandedSurfaceSize)
         let art = IslandLayoutEngine.artworkSlot(for: .expanded(.nook), metrics: m)?.rect.width ?? 0
-        let height = layout.size.height - top - IslandLayoutEngine.expandedBottomInset(for: m)
+        let bottom = IslandLayoutEngine.expandedBottomInset(for: m)
+        let height = layout.size.height - top - bottom - m.tabStripHeight
         let width = layout.size.width - inset * 2
         func part(_ rect: CGRect, _ radius: CGFloat, _ alpha: CGFloat, continuous: Bool = false) {
             let l = CALayer()
@@ -199,6 +214,13 @@ final class IslandPreviewView: FlippedView {
             for i in 0..<count {
                 part(CGRect(x: column + spacing + CGFloat(i) * (w + spacing), y: 0, width: w, height: height), 12, 0.07, continuous: true)
             }
+        }
+        // Alt sekme şeridi: seçili sekmenin kapsülü ve diğer simgeler.
+        let tabs = IslandLayoutEngine.TabStrip.order.filter(preferences.visibleTabs.contains)
+        for (tab, frame) in zip(tabs, IslandLayoutEngine.tabStripFrames(for: tabs, bodyWidth: layout.size.width, metrics: m)) {
+            let slot = frame.offsetBy(dx: -inset, dy: height + IslandLayoutEngine.TabStrip.gap)
+            if tab == .nook { part(slot, IslandLayoutEngine.TabStrip.cornerRadius, 0.16, continuous: true) }
+            part(CGRect(x: slot.midX - 5, y: slot.midY - 5, width: 10, height: 10), 3, tab == .nook ? 0.9 : 0.4)
         }
     }
 
@@ -239,7 +261,13 @@ final class IslandPreviewView: FlippedView {
                           width: screen.width / Self.scale, height: screen.height / Self.scale)
         }
         // Kompakt dalga çubukları: HStack(spacing: 2) yuvada ortalı.
-        let slot = IslandLayoutEngine.waveformSlot(for: .compact(.media), metrics: m) ?? .zero
+        let waveSlot = IslandLayoutEngine.waveformSlot(for: .compact(.media), metrics: m)
+        let slot = waveSlot ?? .zero
+        bars.forEach { $0.isHidden = waveSlot == nil }
+        for line in [lightTrack, light] {
+            line.isHidden = waveSlot != nil
+            line.path = lightPath(size: l0.size, dx: (size.width - l0.size.width) / 2)
+        }
         var x = slot.minX + (slot.width - (CGFloat(bars.count) * 3 + CGFloat(bars.count - 1) * 2)) / 2
         for bar in bars {
             let h = slot.height * CGFloat(bar.value(forKey: "level") as? Double ?? 1)
@@ -247,14 +275,30 @@ final class IslandPreviewView: FlippedView {
             bar.cornerRadius = 1.5
             x += 5
         }
-        if let s0 = IslandLayoutEngine.artworkSlot(for: .compact(.media), metrics: m),
-           let s1 = IslandLayoutEngine.artworkSlot(for: .expanded(.nook), metrics: m) {
+        if let s1 = IslandLayoutEngine.artworkSlot(for: .expanded(.nook), metrics: m) {
+            // Çentik ışığında kapalı adada kapak yoktur: açılırken yerinde belirir.
+            let closed = IslandLayoutEngine.artworkSlot(for: .compact(.media), metrics: m)
+            let s0 = closed ?? s1
+            artwork.opacity = closed == nil ? Float(max(0, min(1, p))) : 1
             artwork.frame = snapped(CGRect(x: mix(s0.rect.minX, s1.rect.minX), y: mix(s0.rect.minY, s1.rect.minY),
                                            width: mix(s0.rect.width, s1.rect.width), height: mix(s0.rect.height, s1.rect.height)))
             artwork.cornerRadius = mix(s0.cornerRadius, s1.cornerRadius)
         }
         reveal(compact, value: compactVisibility.value, removing: removingCompact)
         reveal(expanded, value: expandedVisibility.value, removing: removingExpanded)
+    }
+
+    /// Çentik ışığının yolu (y aşağı): sol üstten alt kenara, sağdan yukarı.
+    private func lightPath(size: CGSize, dx: CGFloat) -> CGPath {
+        let c = IslandLayoutEngine.NotchLight.self, half = c.lineWidth / 2
+        let inset = c.topRadius + c.rim + half
+        let left = dx + inset, right = dx + size.width - inset, bottom = size.height - c.rim - half, r = c.bottomRadius - c.rim - half
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: left, y: 0))
+        path.addArc(tangent1End: CGPoint(x: left, y: bottom), tangent2End: CGPoint(x: (left + right) / 2, y: bottom), radius: r)
+        path.addArc(tangent1End: CGPoint(x: right, y: bottom), tangent2End: CGPoint(x: right, y: 0), radius: r)
+        path.addLine(to: CGPoint(x: right, y: 0))
+        return path
     }
 
     /// `islandReveal` (genişletilmemiş içerik): giriş saydamlık + (Azaltılmış dışında) (1 − p) × 6 bulanıklık, çıkış

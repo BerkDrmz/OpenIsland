@@ -157,6 +157,7 @@ final class IslandCoordinator {
         model.send(.timerRunningChanged(isRunning: showsTimerActivity))
         model.send(.shelfCountChanged(environment.shelf.items.count))
         model.send(.transferActiveChanged(isActive: environment.transfers.isActive))
+        model.send(.meetingSoonChanged(isActive: showsMeetingLight))
         model.send(.holdChanged(isHeld: environment.hold.isHeld))
         model.send(.demoModeChanged(isOn: environment.preferences.demoMode))
     }
@@ -165,6 +166,8 @@ final class IslandCoordinator {
     private var showsTimerActivity: Bool {
         environment.focusTimer.isRunning && environment.preferences.timerActivity && !environment.focusTimer.isWingHidden
     }
+
+    private var showsMeetingLight: Bool { environment.calendar.approaching != nil && environment.preferences.meetingReminders }
 
     private func broadcast(_ event: IslandEvent) {
         controllers.values.forEach { $0.model.send(event) }
@@ -238,8 +241,8 @@ final class IslandCoordinator {
         env.transfers.onActiveChange = { [weak self] isActive in
             self?.broadcast(.transferActiveChanged(isActive: isActive))
         }
-        env.transfers.onFinished = { [weak self] name in
-            self?.broadcast(.noticeRequested(.transferFinished(name: name)))
+        env.transfers.onFinished = { [weak self] name, url in
+            self?.broadcast(.noticeRequested(.transferFinished(name: name, url: url)))
         }
         env.transfers.onEnded = { [weak self] name, outcome in
             self?.broadcast(.noticeRequested(.transferEnded(name: name, outcome: outcome)))
@@ -291,9 +294,14 @@ final class IslandCoordinator {
             guard env.preferences.trackChangeNotices else { return }
             self?.broadcast(.noticeRequested(.nowPlaying(title: info.title, artist: info.artist)))
         }
-        env.calendar.onMeetingSoon = { [weak self] title, minutes in
+        env.calendar.onApproachingChange = { [weak self] _ in
+            guard let self else { return }
+            self.broadcast(.meetingSoonChanged(isActive: self.showsMeetingLight))
+        }
+        env.onNoticeHandled = { [weak self] in self?.broadcast(.noticeHandled) }
+        env.calendar.onMeetingSoon = { [weak self] event, title, minutes in
             guard env.preferences.meetingReminders else { return }
-            self?.broadcast(.noticeRequested(.meeting(title: title, minutes: minutes)))
+            self?.broadcast(.noticeRequested(.meeting(title: title, minutes: minutes, url: event.meetingURL)))
         }
         env.focusTimer.onFinished = { [weak self] title in
             self?.broadcast(.noticeRequested(.timerFinished(title: title)))
@@ -304,7 +312,7 @@ final class IslandCoordinator {
         env.shelf.onAirDropSent = { [weak self] count in
             self?.broadcast(.noticeRequested(.airDropSent(count: count)))
         }
-        env.hotKey.onPressed = { [weak self] in self?.toggleFromKeyboard() }
+        env.hotKey.onPressed = { [weak self] action in self?.handleShortcut(action) }
         env.fullscreen.onChange = { [weak self] _ in self?.applyFullscreenState() }
         gestures.onNextTrack = { env.media.nextTrack() }
         gestures.onPreviousTrack = { env.media.previousTrack() }
@@ -376,10 +384,15 @@ final class IslandCoordinator {
     }
 
     /// Kısayol: imlecin bulunduğu ekrandaki ada (yoksa ilki).
-    private func toggleFromKeyboard() {
+    private func handleShortcut(_ action: ShortcutAction) {
         let mouse = NSEvent.mouseLocation
         let controller = controllers.values.first { $0.screen.frame.containsInclusive(mouse) } ?? controllers.values.first
-        controller?.toggleFromKeyboard()
+        switch action {
+        case .toggle: controller?.toggleFromKeyboard()
+        case .tab(let tab):
+            guard environment.preferences.visibleTabs.contains(tab) else { return }
+            controller?.toggleFromKeyboard(tab: tab)
+        }
     }
 
     // MARK: - Erişilebilirlik izni (yoklamasız)
@@ -458,8 +471,13 @@ final class IslandCoordinator {
         reconcileScreens(updatePresentation: false)
         // Ses tuşları ve sistem ses değişimleri adada HUD açmaz; jestler doğrudan yayınlar.
         environment.hud.setObservesVolume(false)
+        environment.clipboard.excludedBundleIDs = Set(prefs.clipboardExcludedApps)
+        environment.clipboard.retention = prefs.clipboardRetention
+        environment.calendar.hiddenCalendarIDs = Set(prefs.hiddenCalendars)
+        environment.calendar.reminderLeadTime = TimeInterval(prefs.meetingLeadMinutes) * 60
+        broadcast(.meetingSoonChanged(isActive: showsMeetingLight))
         if prefs.clipboardHistoryEnabled { environment.clipboard.start() } else { environment.clipboard.stop() }
-        environment.hotKey.setEnabled(prefs.globalHotKey)
+        environment.hotKey.apply(prefs.globalHotKey ? prefs.shortcuts : [:])
         gestures.reversesTrackDirection = prefs.reversesMediaSwipe
 
         // Yalnızca açık olan olay kaynakları dinlenir; kapalıysa hiçbir geri çağrı kurulmaz.

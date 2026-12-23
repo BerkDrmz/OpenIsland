@@ -8,7 +8,7 @@ import IslandCore
 @MainActor
 final class MixerPanelView: FlippedView, IslandPanel {
     private let mixer: AudioMixerController
-    private let header = TextLabel("SES MİKSERİ", font: Fonts.sectionLabel, color: Palette.secondary)
+    private let header = TextLabel("AYGITLAR", font: Fonts.sectionLabel, color: Palette.secondary)
     private let routes = TextLabel("", font: Fonts.caption2, color: Palette.secondary, alignment: .right)
     private let scroll = NSScrollView()
     private let document = FlippedView()

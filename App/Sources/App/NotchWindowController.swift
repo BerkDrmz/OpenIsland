@@ -71,11 +71,16 @@ final class NotchWindowController {
                 let m = NSEvent.mouseLocation
                 let top = NSWindow.windowNumber(at: m, belowWindowWithWindowNumber: 0)
                 let owner = NSApp.windows.first { $0.windowNumber == top }
-                FrameDriver.note("pointer exit: panel mouse=\(m) hit=\(self.hitRect(for: self.targetLayout)) panel=\(self.panel.frame) "
+                FrameDriver.note("pointer exit: panel mouse=\(m) hit=\(self.activeHitRect) panel=\(self.panel.frame) "
                     + "panelIgnores=\(self.panel.ignoresMouseEvents) sensor=\(self.sensor.frame) sensorIgnores=\(self.sensor.ignoresMouseEvents) "
                     + "top=\(top) panelNo=\(self.panel.windowNumber) sensorNo=\(self.sensor.windowNumber) topOwner=\(owner.map { String(describing: type(of: $0)) } ?? "başka uygulama")")
             }
             self?.pointerDidExit()
+        }
+        container.onReleaseRectEntered = { [weak self] in
+            guard let self, self.retainedHitRect != nil else { return }
+            self.retainedHitRect = nil
+            self.refreshTrackingArea()
         }
         wireSensor()
         contextMenu.onClose = { [weak self] in self?.reconcilePointerExit() }
@@ -130,6 +135,9 @@ final class NotchWindowController {
         var metrics = screen.metrics
         metrics.nookWidgetCount = preferences.nookLayout.widgetCount
         metrics.expandedSurfaceSize = preferences.expandedSurfaceSize
+        metrics.tabStripHeight = IslandLayoutEngine.TabStrip.totalHeight
+        metrics.usesNotchLight = preferences.notchLight
+        metrics.showsNoticeActions = true
         return metrics
     }
 
@@ -164,6 +172,13 @@ final class NotchWindowController {
     }
 
     /// Klavye kısayolu: imleç olmadan aç/kapat. Açılınca panel key olur, Esc ile kapanır.
+    /// Sekme kısayolu: sekmeyi açar; o sekme zaten açıksa adayı kapatır.
+    func toggleFromKeyboard(tab: ExpandedTab) {
+        if case .expanded(tab) = model.machine.phase { model.send(.escapePressed); return }
+        model.send(.selectTab(tab))
+        if !model.machine.isExpanded { toggleFromKeyboard() }
+    }
+
     func toggleFromKeyboard() {
         if model.machine.isExpanded {
             model.send(.escapePressed)
@@ -212,12 +227,34 @@ final class NotchWindowController {
         return rect
     }
 
+    /// Açık adada daha kısa bir sekmeye geçilince (şerit altta: tıklanan düğme gövdeyle birlikte yukarı gider) imleç
+    /// dışarıda kalabilir. Eski alan, imleç yeni alana girene ya da eskisinden çıkana kadar geçerli kalır; ada
+    /// tıklamanın hemen ardından kapanmaz.
+    private var retainedHitRect: CGRect?
+
+    private var activeHitRect: CGRect {
+        let rect = hitRect(for: targetLayout)
+        return retainedHitRect.map(rect.union) ?? rect
+    }
+
+    private func updateRetainedHitRect(previous: CGRect) {
+        let mouse = NSEvent.mouseLocation
+        let keeps = model.machine.isExpanded && isPointerInside && previous.containsInclusive(mouse)
+            && !hitRect(for: targetLayout).containsInclusive(mouse)
+        retainedHitRect = keeps ? previous : nil
+    }
+
     /// Sensörün boyutu: HUD/bildirim gibi geçici katmanlar değil, dinlenme fazının kendisi.
     /// Böylece geçici genişlemeler menü çubuğu öğelerinin tıklamalarını engellemez.
     /// WindowServer pencere çerçevesini tam noktaya yuvarladığı için (762,5 → 762,0) dikdörtgen dışa
     /// doğru tam noktaya genişletilir: iki kenar da .5 olduğundan genişleme simetrik kalır (762…948).
     private var restHitRect: CGRect {
         hitRect(for: IslandLayoutEngine.layout(for: model.machine.basePresentation, metrics: model.metrics), hoverMargin: false).integral
+    }
+
+    /// Sensörün kapladığı alan: düğmeli bildirimde bildirimin tamamı (imleç gelince fare görsel panele geçer).
+    private var sensorRect: CGRect {
+        model.machine.presentsNoticeActions ? hitRect(for: targetLayout, hoverMargin: false).integral : restHitRect
     }
 
     /// Yalnızca gerçekten değiştiyse çerçeve atanır: ayar değişiklikleri (ör. kaydırıcı) her adımda
@@ -227,7 +264,7 @@ final class NotchWindowController {
         let panelFrame = CGRect(x: centerX - canvas.width / 2, y: screen.frame.maxY - canvas.height,
                                 width: canvas.width, height: canvas.height)
         if panel.frame != panelFrame { panel.setFrame(panelFrame, display: true) }
-        let sensorFrame = restHitRect
+        let sensorFrame = sensorRect
         if sensor.frame != sensorFrame { sensor.setFrame(sensorFrame, display: false) }
         refreshTrackingArea()
     }
@@ -244,9 +281,11 @@ final class NotchWindowController {
     }
 
     private func layoutDidChange(to layout: IslandLayout) {
+        let previous = activeHitRect
         targetLayout = layout
+        updateRetainedHitRect(previous: previous)
         if !model.machine.isEngaged {
-            let rect = restHitRect
+            let rect = sensorRect
             if sensor.frame != rect { sensor.setFrame(rect, display: false) }
         }
         refreshTrackingArea()
@@ -254,11 +293,13 @@ final class NotchWindowController {
     }
 
     private func refreshTrackingArea() {
-        let rect = hitRect(for: targetLayout)
+        let rect = activeHitRect
         let mouseLocation = NSEvent.mouseLocation
         let inside = rect.containsInclusive(mouseLocation)
         container.setTrackingRect(container.convert(panel.convertFromScreen(rect), from: nil),
                                   pointerInside: isPointerInside && inside)
+        container.setReleaseRect(retainedHitRect == nil ? nil
+            : container.convert(panel.convertFromScreen(hitRect(for: targetLayout)), from: nil))
         reconcilePointerExit(mouseLocation: mouseLocation)
     }
 
@@ -267,24 +308,26 @@ final class NotchWindowController {
     /// imlecin altında genişlediğinde ada kendiliğinden açılmamalı.
     func reconcilePointerExit(mouseLocation: NSPoint? = nil) {
         let location = mouseLocation ?? NSEvent.mouseLocation
-        guard isPointerInside, !hitRect(for: targetLayout).containsInclusive(location) else { return }
-        FrameDriver.note("pointer exit: reconcile mouse=\(location) hit=\(hitRect(for: targetLayout))")
+        guard isPointerInside, !activeHitRect.containsInclusive(location) else { return }
+        FrameDriver.note("pointer exit: reconcile mouse=\(location) hit=\(activeHitRect)")
         pointerDidExit()
     }
 
     // MARK: - Girdi yönlendirmesi
 
     private func updateInputRouting() {
-        managedDropReceiver?.update(frame: hitRect(for: targetLayout), enabled: !interactionBlocked)
+        managedDropReceiver?.update(frame: activeHitRect, enabled: !interactionBlocked)
         let machine = model.machine
         let dragActive = machine.context.isFileDragActive
-        let engaged = machine.isEngaged || dragActive
+        // Düğmeli bildirimde ada kapalıdır ama imleç üzerindeyken fareyi görsel panel alır: düğmeler tıklanabilir.
+        let noticeActions = machine.presentsNoticeActions
+        let engaged = machine.isEngaged || dragActive || (noticeActions && isPointerInside)
         let panelAccepts = engaged && (isPointerInside || dragActive)
         // Yükseltilmiş + imleç dışarıda: yeniden girişi sensörün kendi tracking area'sı yakalar (olay yalnızca
         // sınır geçişinde); sensör bu sürede açık adanın hover alanını kaplar.
-        let watchesReentry = engaged && !panelAccepts && !interactionBlocked
+        let watchesReentry = engaged && !noticeActions && !panelAccepts && !interactionBlocked
         if watchesReentry {
-            let rect = hitRect(for: targetLayout).integral
+            let rect = activeHitRect.integral
             if sensor.frame != rect { sensor.setFrame(rect, display: false) }
         }
 
@@ -304,7 +347,7 @@ final class NotchWindowController {
 
     private func pointerDidEnter() {
         guard !Self.benchmarkOwnsPointer else { return }
-        PointerProbe.note("enter mouse=\(NSEvent.mouseLocation) hit=\(hitRect(for: targetLayout)) phase=\(model.machine.phase)")
+        PointerProbe.note("enter mouse=\(NSEvent.mouseLocation) hit=\(activeHitRect) phase=\(model.machine.phase)")
         guard !isPointerInside else { return }
         isPointerInside = true
         updateInputRouting()
@@ -313,9 +356,13 @@ final class NotchWindowController {
 
     private func pointerDidExit() {
         guard !Self.benchmarkOwnsPointer else { return }
-        PointerProbe.note("exit mouse=\(NSEvent.mouseLocation) hit=\(hitRect(for: targetLayout)) phase=\(model.machine.phase)")
+        PointerProbe.note("exit mouse=\(NSEvent.mouseLocation) hit=\(activeHitRect) phase=\(model.machine.phase)")
         guard isPointerInside else { return }
         isPointerInside = false
+        if retainedHitRect != nil {
+            retainedHitRect = nil
+            refreshTrackingArea()
+        }
         updateInputRouting()
         model.send(.pointerExited)
     }
@@ -331,7 +378,7 @@ final class NotchWindowController {
         panel.acceptsKeyFocus = model.machine.isExpanded
         if wasExpanded, !model.machine.isExpanded { panel.relinquishKeyFocus() }
         if !wasExpanded, model.machine.isExpanded { onExpanded?() }
-        if !model.machine.isEngaged, sensor.frame != restHitRect { sensor.setFrame(restHitRect, display: false) }
+        if !model.machine.isEngaged, sensor.frame != sensorRect { sensor.setFrame(sensorRect, display: false) }
         refreshTrackingArea()
         updateInputRouting()
     }
@@ -339,7 +386,7 @@ final class NotchWindowController {
     // MARK: - Sensör
 
     private func wireManagedDropReceiver() {
-        let receiver = ManagedDropReceiver(frame: hitRect(for: targetLayout))
+        let receiver = ManagedDropReceiver(frame: activeHitRect)
         receiver.onEnter = { [weak self] point in
             guard let self else { return }
             IslandDiagnostics.shared?.log("native drop: entered")
@@ -385,22 +432,27 @@ final class NotchWindowController {
         view.onPointerEntered = { [weak self] in
             guard let self else { return }
             let isReentry = self.model.machine.isEngaged
-            let rect = isReentry ? self.hitRect(for: self.targetLayout) : self.sensor.frame
+            let rect = isReentry ? self.activeHitRect : self.sensor.frame
             guard rect.containsInclusive(NSEvent.mouseLocation) else { return }
             FrameDriver.note("pointer enter: sensor reentry=\(isReentry)")
             self.pointerDidEnter()
             // Yükseltilmiş adaya sensör üzerinden geri dönüldü: panelin hover alanı "imleç içeride" varsayımıyla
             // yenilenir, sonraki çıkış oradan gelir.
-            if isReentry { self.refreshTrackingArea() }
+            if isReentry || self.model.machine.presentsNoticeActions { self.refreshTrackingArea() }
         }
         view.onPointerExited = { [weak self] in
             // The sensor may have queued this exit just before input moved to the visual panel.
             // Keep it if the pointer really left; crossing only the old sensor edge is not an exit.
-            guard let self, !self.hitRect(for: self.targetLayout).containsInclusive(NSEvent.mouseLocation) else { return }
+            guard let self, !self.activeHitRect.containsInclusive(NSEvent.mouseLocation) else { return }
             FrameDriver.note("pointer exit: sensor")
             self.pointerDidExit()
         }
-        view.onClick = { [weak self] in self?.model.send(.tapped) }
+        view.onClick = { [weak self] in
+            guard let self else { return }
+            if case .notice(let notice) = self.model.presentation {
+                self.model.openRelated(to: notice, visibleTabs: self.preferences.visibleTabs)
+            } else { self.model.send(.tapped) }
+        }
         view.onContextMenu = { [weak self, weak view] event in
             guard let self, let view else { return }
             NSMenu.popUpContextMenu(self.contextMenu.make(), with: event, for: view)
@@ -409,7 +461,7 @@ final class NotchWindowController {
         view.onDragExited = { [weak self] in
             // Ada drop hedefine dönüşünce sürükleme görsel panele devredilir; o durumda sensörden
             // gelen çıkış bir "vazgeçme" değildir.
-            guard let self, !self.hitRect(for: self.targetLayout).containsInclusive(NSEvent.mouseLocation) else { return }
+            guard let self, !self.activeHitRect.containsInclusive(NSEvent.mouseLocation) else { return }
             self.model.send(.fileDragExited)
         }
         view.onDrop = { [weak self] pasteboard in
@@ -448,7 +500,7 @@ final class NotchWindowController {
     }
 
     private func handleClick(at location: CGPoint) {
-        if hitRect(for: targetLayout).containsInclusive(location) {
+        if activeHitRect.containsInclusive(location) {
             pointerDidEnter() // tracking area girişinden önce gelen tıklama: adaya dönülmüş sayılır
         } else {
             model.send(.tappedOutside)

@@ -116,21 +116,21 @@ import IslandCore
         let wideMetrics = NotchMetrics(notchSize: CGSize(width: 320, height: 33.5), style: .notch)
         let headerModel = IslandViewModel(metrics: wideMetrics, configuration: .init(), hapticPerformer: { _ in })
         headerModel.hapticsEnabled = false; headerModel.send(.tapped)
-        let header = HeaderView(model: headerModel, environment: env)
-        canvas.addSubview(header); header.frame = CGRect(x: 0, y: 0, width: 800, height: 33.5)
+        let strip = TabStripView(model: headerModel, environment: env)
+        canvas.addSubview(strip)
         var pair: (ExpandedTab, ExpandedTab)?
         for a in ExpandedTab.allCases { for b in ExpandedTab.allCases where a != b {
             if IslandLayoutEngine.layout(for: .expanded(a), metrics: wideMetrics) == IslandLayoutEngine.layout(for: .expanded(b), metrics: wideMetrics) { pair = (a, b) }
         } }
         if let (a, b) = pair {
-            headerModel.send(.selectTab(a)); header.refresh(); header.layoutRow(tab: a, frameWidth: 800)
+            headerModel.send(.selectTab(a)); strip.refresh(); strip.layoutStrip(tab: a, y: 0, width: 800, below: 5, spec: nil)
             try? await Task.sleep(for: .milliseconds(800))
-            headerModel.send(.selectTab(b)); header.refresh(); header.layoutRow(tab: b, frameWidth: 800)
-            let capsule = header.layer?.sublayers?.first
+            headerModel.send(.selectTab(b)); strip.refresh(); strip.layoutStrip(tab: b, y: 0, width: 800, below: 5, spec: AppMotion.resize(style: headerModel.motionStyle))
+            let capsule = strip.layer?.sublayers?.first
             check(capsule?.animationKeys()?.contains(where: { $0.hasPrefix(NativeCapsuleMotion.keyPrefix) }) == true,
                   "equal-size tab selection teleported instead of animating: \(a) -> \(b)")
         } else { check(false, "no equal-size tab pair available for regression test") }
-        header.removeFromSuperview(); headerModel.cancelPendingEffects(); model.cancelPendingEffects(); window.close(); env.shutdown()
+        strip.removeFromSuperview(); headerModel.cancelPendingEffects(); model.cancelPendingEffects(); window.close(); env.shutdown()
         let result: [String: Any] = ["checks": checks, "failures": failures, "status": failures.isEmpty ? "PASS" : "FAIL", "scope": "Actual visible canvas lifecycle and native animation presence; not CPU/GPU or VoiceOver proof."]
         let path = CommandLine.arguments[1]
         try! JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: path))

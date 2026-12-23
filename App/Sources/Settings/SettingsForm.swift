@@ -331,6 +331,20 @@ class SettingsRow: FlippedView {
         addSubview(label)
     }
 
+    /// Duruma göre değişen açıklama (yoksa kalkar).
+    func updateDetail(_ text: String?, color: NSColor = .secondaryLabelColor) {
+        guard let text else {
+            guard let detail else { return }
+            detail.removeFromSuperview()
+            self.detail = nil
+            needsLayout = true
+            return
+        }
+        if detail == nil { setDetail(text) } else { detail?.set(text) }
+        detail?.textColor = color
+        needsLayout = true
+    }
+
     /// Başlık + açıklama bloğunun yüksekliği (açıklama yoksa 16).
     func textBlockHeight(textWidth: CGFloat) -> CGFloat {
         guard let detail else { return 16 }

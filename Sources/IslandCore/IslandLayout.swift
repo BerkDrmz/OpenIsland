@@ -46,6 +46,12 @@ public struct NotchMetrics: Sendable, Equatable {
     /// Genişletilmiş görünümlerin gösterdiği içerik miktarı: gövde bu kadar büyür (tuval bundan bağımsızdır).
     public var content: ExpandedContent
     public var expandedSurfaceSize: ExpandedSurfaceSize
+    /// Açık adanın altındaki sekme şeridinin kapladığı yükseklik; 0: sekmeler başlıkta (SwiftUI sürümü).
+    public var tabStripHeight: CGFloat = 0
+    /// Kapalı adada ilerleme kanatlar yerine çentiğin kenarındaki ışıkla gösterilir.
+    public var usesNotchLight = false
+    /// Düğmeli bildirimler çizilebiliyor (düğme satırı için yer ayrılır).
+    public var showsNoticeActions = false
 
     public init(notchSize: CGSize, style: IslandStyle, floatOffset: CGFloat = 0, scale: CGFloat = 2,
                 contentHeightOffset: CGFloat = 0, showsIdlePill: Bool = true, nookWidgetCount: Int = 2,
@@ -166,6 +172,10 @@ public enum IslandLayoutEngine {
     /// Bildirimde kanatlar biraz daha açılır ve çentiğin altında bir açıklama satırı belirir.
     public static let noticeWingExtra: CGFloat = 52
     public static let noticeCaptionHeight: CGFloat = 26
+    /// Düğmeli bildirim: açıklama satırı + düğme satırı.
+    public static let noticeActionHeight: CGFloat = 57
+    public static let noticeActionWingExtra: CGFloat = 14
+    public static let noticeButtonHeight: CGFloat = 23
     // Leave a visible swell even when the media wings are already open.
     private static let unlockWingExtra: CGFloat = 22
     private static let unlockHeightExtra: CGFloat = 10
@@ -218,6 +228,38 @@ public enum IslandLayoutEngine {
         public static let colorColumnHeight: CGFloat = 55
         /// Boş/engelli durum: simge + başlık + iki satır açıklama.
         public static let placeholderHeight: CGFloat = 84
+    }
+
+    /// Tam genişlikte pano: üstte arama satırı, altında satırlar.
+    public enum ClipboardList {
+        public static let searchHeight: CGFloat = 23
+        public static let searchGap: CGFloat = 5
+        public static let rowHeight: CGFloat = 25
+        public static let visibleRows = 4
+        /// Bağlantı indirme formu da bu alanda açılır.
+        public static let minimumHeight: CGFloat = 103
+    }
+
+    /// Açık adanın altındaki sekme şeridi: bütün sekmeler eşit genişlikte, her görünümde aynı yatay yerde.
+    public enum TabStrip {
+        public static let buttonHeight: CGFloat = 28
+        public static let gap: CGFloat = 5
+        public static let totalHeight = buttonHeight + gap
+        /// Şeridin gövde kenarından boşluğu.
+        public static let sideInset: CGFloat = 6
+        public static let maximumPitch: CGFloat = 44
+        public static let cornerRadius: CGFloat = 10
+        public static let order = leadingTabOrder + trailingTabOrder
+    }
+
+    /// Çentik ışığı: donanım çentiğinin çevresinde ince siyah pay, içinde ilerleme çizgisi (çentiğin arkasında piksel yok).
+    public enum NotchLight {
+        public static let outset: CGFloat = 3.5
+        public static let lineWidth: CGFloat = 2
+        /// Çizginin dışında kalan siyah kenar.
+        public static let rim: CGFloat = 0.5
+        public static let topRadius: CGFloat = 3
+        public static let bottomRadius: CGFloat = 13
     }
 
     public enum Shelf {
@@ -282,6 +324,12 @@ public enum IslandLayoutEngine {
             let launcher = Notes.launcherHeader + CGFloat(rows) * Notes.launcherCell + CGFloat(rows - 1) * Notes.launcherSpacing
             let note = Notes.labelHeight + Notes.editorHeight
             return CGSize(width: Notes.noteMinimumWidth + Notes.columnSpacing + Notes.launcherWidth, height: max(note, launcher))
+
+        case .clipboard where metrics.tabStripHeight > 0:
+            let width = minimumExpandedWidth(for: metrics) - 2 * expandedSideInset(style: metrics.style, size: metrics.expandedSurfaceSize)
+            let rows = CGFloat(min(content.clipboardItems, ClipboardList.visibleRows))
+            let list = ClipboardList.searchHeight + ClipboardList.searchGap + rows * ClipboardList.rowHeight
+            return CGSize(width: width, height: max(list, ClipboardList.minimumHeight))
 
         case .clipboard:
             let width = Clipboard.historyWidth + columnDividerSpan + Clipboard.colorColumnWidth
@@ -384,8 +432,27 @@ public enum IslandLayoutEngine {
         let maximum = (tab == .shelf ? Shelf.maximumBodyWidth : maxExpandedWidth)
             + 2 * (side - expandedSideInset(style: metrics.style))
         let width = min(max(content.width + 2 * side, minimumExpandedWidth(for: metrics)), maximum)
-        let height = metrics.notchSize.height + headerGap + content.height + expandedBottomInset(for: metrics) + metrics.contentHeightOffset
+        let height = metrics.notchSize.height + headerGap + content.height + metrics.tabStripHeight
+            + expandedBottomInset(for: metrics) + metrics.contentHeightOffset
         return CGSize(width: width, height: height)
+    }
+
+    /// Sekme şeridindeki düğmelerin ada koordinatlarındaki yerleri. Genişlik gövdeden bağımsızdır (en dar gövde):
+    /// sekme değişince hiçbir simge yana kaymaz.
+    public static func tabStripFrames(for tabs: [ExpandedTab], bodyWidth: CGFloat, metrics: NotchMetrics) -> [CGRect] {
+        guard !tabs.isEmpty else { return [] }
+        let shoulder = metrics.style == .notch ? expandedShoulder(for: metrics) : 0
+        let available = minimumExpandedWidth(for: metrics) - 2 * (shoulder + TabStrip.sideInset)
+        let pitch = pixelFloor(min(available / CGFloat(tabs.count), TabStrip.maximumPitch), scale: metrics.scale)
+        let start = pixelFloor((bodyWidth - pitch * CGFloat(tabs.count)) / 2, scale: metrics.scale)
+        return tabs.indices.map { CGRect(x: start + CGFloat($0) * pitch, y: 0, width: pitch, height: TabStrip.buttonHeight) }
+    }
+
+    private static func pixelFloor(_ value: CGFloat, scale: CGFloat) -> CGFloat { (value * scale).rounded(.down) / scale }
+
+    /// Etkinlik kapalı adada ışıkla mı gösterilir (yüzen kapsülde çentik yoktur, kanatlar kalır)?
+    public static func usesLight(_ activity: CompactActivity, metrics: NotchMetrics) -> Bool {
+        metrics.usesNotchLight && metrics.style == .notch && activity.showsProgress
     }
 
     public static func wingWidth(for metrics: NotchMetrics) -> CGFloat {
@@ -448,6 +515,12 @@ public enum IslandLayoutEngine {
             return isPill ? make(pillIdle, top: 11, bottom: 11, elevation: 0)
                           : make(CGSize(width: notch.width, height: restHeight), top: restTopRadius, bottom: 10, elevation: 0)
 
+        case .compact(let activity) where usesLight(activity, metrics: metrics),
+             .peek(.some(let activity)) where usesLight(activity, metrics: metrics):
+            let light = NotchLight.self
+            return make(CGSize(width: notch.width + 2 * (light.outset + light.topRadius), height: restHeight + light.outset),
+                        top: light.topRadius, bottom: light.bottomRadius, elevation: 0)
+
         case .compact:
             return make(restSize, top: restTopRadius, bottom: restBottomRadius, elevation: 0)
 
@@ -484,6 +557,10 @@ public enum IslandLayoutEngine {
                                    height: max(restHeight, isPill ? pillIdle.height : 0) + unlockHeightExtra),
                             top: restTopRadius, bottom: restBottomRadius + 3, elevation: 0)
             }
+            if metrics.showsNoticeActions, notice.hasActions {
+                return make(CGSize(width: notch.width + (wing + noticeActionWingExtra) * 2, height: notch.height + noticeActionHeight),
+                            top: restTopRadius + 2, bottom: 22, elevation: 0)
+            }
             return make(CGSize(width: notch.width + (wing + noticeWingExtra) * 2, height: notch.height + noticeCaptionHeight),
                         top: restTopRadius + 2, bottom: 20, elevation: 0)
 
@@ -519,6 +596,8 @@ public enum IslandLayoutEngine {
         metrics.expandedSurfaceSize = .standard
         metrics.content = .maximum
         metrics.nookWidgetCount = nookWidgetWidths.count
+        // Işık/kanat seçimi de tuvali değiştirmez.
+        metrics.usesNotchLight = false
         var presentations: [IslandPresentation] = [.idle, .dropTarget, .peek(.media),
                                                    .hud(HUDPayload(kind: .brightness, level: 1)),
                                                    .notice(.timerFinished(title: "")),
@@ -563,6 +642,8 @@ public enum IslandLayoutEngine {
     public static func artworkSlot(for presentation: IslandPresentation, metrics: NotchMetrics) -> SlotFrame? {
         let layout = layout(for: presentation, metrics: metrics)
         switch presentation {
+        case .compact(.media) where usesLight(.media, metrics: metrics), .peek(.media) where usesLight(.media, metrics: metrics):
+            return nil
         case .compact(.media), .peek(.media), .notice(.nowPlaying):
             // Kapak, hover dahil o anki kanat yüksekliğine göre dikey ortalanır.
             let isNotice = if case .notice = presentation { true } else { false }
@@ -579,10 +660,11 @@ public enum IslandLayoutEngine {
             // Nook'ta medya widget'ı en solda sabittir; kapak aynı eş-merkezli yuvaya akar.
             let top = metrics.notchSize.height + headerGap
             let bottom = expandedBottomInset(for: metrics)
-            let size = layout.size.height - top - bottom
+            let size = layout.size.height - top - bottom - metrics.tabStripHeight
             return SlotFrame(
                 rect: CGRect(x: contentSideInset(for: layout, style: metrics.style, size: metrics.expandedSurfaceSize), y: top, width: size, height: size),
-                cornerRadius: concentricRadius(outer: layout.bottomCornerRadius, inset: bottom)
+                // Altında sekme şeridi varken kapak köşeye komşu değildir: karolarla aynı yarıçap.
+                cornerRadius: metrics.tabStripHeight > 0 ? 12 : concentricRadius(outer: layout.bottomCornerRadius, inset: bottom)
             )
         default:
             return nil
@@ -593,6 +675,8 @@ public enum IslandLayoutEngine {
     public static func waveformSlot(for presentation: IslandPresentation, metrics: NotchMetrics) -> CGRect? {
         let layout = layout(for: presentation, metrics: metrics)
         switch presentation {
+        case .compact(.media) where usesLight(.media, metrics: metrics), .peek(.media) where usesLight(.media, metrics: metrics):
+            return nil
         case .compact(.media), .peek(.media), .notice(.nowPlaying):
             let restHeight = metrics.notchSize.height
             let isNotice = if case .notice = presentation { true } else { false }

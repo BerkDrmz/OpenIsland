@@ -291,7 +291,11 @@ final class IslandContainerView: NSView {
     var onPointerEntered: (() -> Void)?
     var onPointerExited: (() -> Void)?
 
+    /// İmleç, geçici olarak geniş tutulan alanın içindeki asıl alana girdi.
+    var onReleaseRectEntered: (() -> Void)?
+
     private var hoverArea: NSTrackingArea?
+    private var releaseArea: NSTrackingArea?
     private var trackingRect: CGRect = .zero
     private var pointerInside = false
     private let mouseLocation: () -> CGPoint
@@ -322,7 +326,17 @@ final class IslandContainerView: NSView {
         hoverArea = area
     }
 
+    func setReleaseRect(_ rect: CGRect?) {
+        if let releaseArea { removeTrackingArea(releaseArea) }
+        releaseArea = nil
+        guard let rect else { return }
+        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        releaseArea = area
+    }
+
     override func mouseEntered(with event: NSEvent) {
+        if let releaseArea, event.trackingArea === releaseArea { onReleaseRectEntered?(); return }
         guard event.trackingArea === hoverArea else { return super.mouseEntered(with: event) }
         guard containsPointer() == true else { return }
         pointerInside = true

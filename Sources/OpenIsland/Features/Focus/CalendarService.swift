@@ -1,7 +1,9 @@
 import AppKit
 import EventKit
+import IslandCore
 
 struct UpcomingEvent: Identifiable, Equatable, Sendable {
+    /// Etkinlik kimliği + başlangıç: tekrarlanan etkinliğin her tekrarı ayrıdır.
     let id: String
     /// Calendar uygulamasının etkinlik bağlantısı (`ical://ekevent/…`) bu kimliği kullanır.
     let calendarItemID: String
@@ -33,9 +35,11 @@ final class CalendarService {
     private(set) var dayOffset = 0
     private(set) var dayEvents: [UpcomingEvent] = []
     private(set) var calendars: [CalendarInfo] = []
-    /// `nil` = tüm takvimler.
-    @ObservationIgnored var enabledCalendarIDs: Set<String>? { didSet { reload() } }
-    @ObservationIgnored var includesAllDayEvents = false { didSet { reload() } }
+    /// Son 10 dakikaya giren toplantı (çentik ışığı).
+    private(set) var approaching: UpcomingEvent?
+    /// Ayarlar'da kapatılan takvimler; yeni eklenen takvim kendiliğinden görünür.
+    @ObservationIgnored var hiddenCalendarIDs: Set<String> = [] { didSet { if hiddenCalendarIDs != oldValue { reload() } } }
+    @ObservationIgnored var includesAllDayEvents = false { didSet { if includesAllDayEvents != oldValue { reload() } } }
     private(set) var authorization: EKAuthorizationStatus
     private(set) var today: Date
 
@@ -47,11 +51,18 @@ final class CalendarService {
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var generation: UInt64 = 0
-    /// Toplantı yaklaşınca (varsayılan 5 dk önce) adada kısa bildirim.
-    @ObservationIgnored var onMeetingSoon: ((_ title: String, _ minutes: Int) -> Void)?
-    @ObservationIgnored var reminderLeadTime: TimeInterval = 5 * 60
+    /// Toplantı yaklaşınca (`reminderLeadTime` önce) adada kısa bildirim.
+    @ObservationIgnored var onMeetingSoon: ((_ event: UpcomingEvent, _ title: String, _ minutes: Int) -> Void)?
+    /// Çentik ışığı: son 10 dakikaya girildi / toplantı başladı ya da iptal edildi.
+    @ObservationIgnored var onApproachingChange: ((_ isActive: Bool) -> Void)?
+    @ObservationIgnored var reminderLeadTime: TimeInterval = 5 * 60 { didSet { if reminderLeadTime != oldValue { reconcileMeetings() } } }
     @ObservationIgnored private var reminderTask: Task<Void, Never>?
+    /// Önümüzdeki 24 saatin zamanlı etkinliklerinin tümü (`events` yalnız ilk beşi gösterir).
+    @ObservationIgnored private var agenda: [UpcomingEvent] = []
+    /// Son hatırlatılan toplantı (bildirim düğmeleri bunun üzerinde çalışır).
+    @ObservationIgnored private(set) var lastReminded: UpcomingEvent?
     @ObservationIgnored private var remindedEventIDs: Set<String> = []
+    @ObservationIgnored private var snoozedEvents: [String: Date] = [:]
 
     init(provider: EventStoreProvider,
          readAuthorization: @escaping () -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: .event) },
@@ -72,6 +83,10 @@ final class CalendarService {
         observers.removeAll()
         reminderTask?.cancel()
         reminderTask = nil
+        if approaching != nil {
+            approaching = nil
+            onApproachingChange?(false)
+        }
     }
 
     func start() {
@@ -136,8 +151,8 @@ final class CalendarService {
         guard isStarted else { return }
         today = Calendar.current.startOfDay(for: currentDate())
         guard hasAccess else {
-            reminderTask?.cancel()
-            reminderTask = nil
+            agenda = []
+            reconcileMeetings()
             events = []
             dayEvents = []
             calendars = []
@@ -145,13 +160,14 @@ final class CalendarService {
         }
         calendars = store.calendars(for: .event).map { CalendarInfo(id: $0.calendarIdentifier, title: $0.title, color: $0.color) }
         let now = currentDate()
-        events = fetch(from: now.addingTimeInterval(-3600), to: now.addingTimeInterval(24 * 3600))
+        agenda = fetch(from: now.addingTimeInterval(-3600), to: now.addingTimeInterval(24 * 3600))
             .filter { !$0.isAllDay && $0.end > now }
-            .prefix(5)
-            .map { $0 }
-        remindedEventIDs.formIntersection(Set(events.map(\.id)))
+        events = Array(agenda.prefix(5))
+        let ids = Set(agenda.map(\.id))
+        remindedEventIDs.formIntersection(ids)
+        snoozedEvents = snoozedEvents.filter { ids.contains($0.key) }
         reloadDay()
-        scheduleReminder()
+        reconcileMeetings()
     }
 
     func showDay(offset: Int) {
@@ -184,14 +200,15 @@ final class CalendarService {
     }
 
     private func fetch(from start: Date, to end: Date) -> [UpcomingEvent] {
-        let selected = enabledCalendarIDs.map { ids in store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) } }
+        let selected: [EKCalendar]? = hiddenCalendarIDs.isEmpty ? nil
+            : store.calendars(for: .event).filter { !hiddenCalendarIDs.contains($0.calendarIdentifier) }
         if let selected, selected.isEmpty { return [] }
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: selected)
         return store.events(matching: predicate)
             .sorted { $0.startDate < $1.startDate }
             .map { event in
                 UpcomingEvent(
-                    id: event.eventIdentifier ?? UUID().uuidString,
+                    id: MeetingRules.key(identifier: event.eventIdentifier ?? event.calendarItemIdentifier, start: event.startDate),
                     calendarItemID: event.calendarItemIdentifier,
                     title: event.title ?? "Adsız etkinlik",
                     start: event.startDate,
@@ -203,35 +220,57 @@ final class CalendarService {
             }
     }
 
-    /// Yoklama yok: yalnızca **bir sonraki** etkinlik için, hatırlatma anına kadar uyuyan tek görev.
+    /// Bildirimdeki "Sonra": başlangıçtan bir dakika önce yeniden hatırlatılır.
+    func snooze(_ event: UpcomingEvent) {
+        guard let date = MeetingRules.snoozeDate(start: event.start, now: currentDate()) else { return }
+        snoozedEvents[event.id] = date
+        reconcileMeetings()
+    }
+
+    /// Yoklama yok: zamanı gelenler bildirilir, sonra yalnızca **bir sonraki** ana kadar uyuyan tek görev kurulur.
     /// Takvim değiştiğinde (`EKEventStoreChanged`) yeniden kurulur.
-    private func scheduleReminder() {
+    private func reconcileMeetings() {
         reminderTask?.cancel()
         reminderTask = nil
-        guard isStarted, hasAccess else { return }
+        guard isStarted else { return }
         let now = currentDate()
-        guard let next = events.first(where: { $0.start > now && !remindedEventIDs.contains($0.id) }) else { return }
-        let fireDate = next.start.addingTimeInterval(-reminderLeadTime)
+        let meetings = agenda.map { MeetingRules.Meeting(key: $0.id, start: $0.start) }
+        let due = MeetingRules.due(meetings, now: now, lead: reminderLeadTime, reminded: remindedEventIDs, snoozed: snoozedEvents)
+        if !due.isEmpty {
+            for meeting in due {
+                remindedEventIDs.insert(meeting.key)
+                snoozedEvents[meeting.key] = nil
+            }
+            // Aynı anda birden çok toplantı: bağlantısı olan öne çıkar, ötekiler sayıyla belirtilir.
+            let events = due.compactMap { meeting in agenda.first { $0.id == meeting.key } }
+            if let event = events.first(where: { $0.meetingURL != nil }) ?? events.first {
+                let title = events.count > 1 ? "\(event.title) ve \(events.count - 1) toplantı daha" : event.title
+                lastReminded = event
+                onMeetingSoon?(event, title, MeetingRules.minutes(until: event.start, now: now))
+            }
+        }
+        let near = MeetingRules.approaching(meetings, now: now).flatMap { meeting in agenda.first { $0.id == meeting.key } }
+        if near != approaching {
+            let changed = (near != nil) != (approaching != nil)
+            approaching = near
+            if changed { onApproachingChange?(near != nil) }
+        }
+        guard let wake = MeetingRules.nextWake(meetings, now: now, lead: reminderLeadTime, reminded: remindedEventIDs,
+                                               snoozed: snoozedEvents) else { return }
         reminderTask = Task { [weak self] in
-            let delay = fireDate.timeIntervalSinceNow
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard !Task.isCancelled, let self, self.isStarted else { return }
-            self.reminderTask = nil
-            self.remindedEventIDs.insert(next.id)
-            let minutes = max(Int((next.start.timeIntervalSinceNow / 60).rounded()), 1)
-            self.onMeetingSoon?(next.title, minutes)
-            self.scheduleReminder()
+            // Uyanma, tarihe yuvarlanır: görev birkaç ms erken dönerse aynı an için yeniden uyunur.
+            try? await Task.sleep(for: .seconds(max(wake.timeIntervalSinceNow, 0) + 0.05))
+            guard !Task.isCancelled else { return }
+            self?.reconcileMeetings()
         }
     }
 
-    private static let meetingHosts = ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "facetime.apple.com"]
-
     private static func meetingURL(in event: EKEvent) -> URL? {
-        if let url = event.url, meetingHosts.contains(where: { url.host?.contains($0) == true }) { return url }
+        if let url = event.url, MeetingRules.isMeetingLink(url) { return url }
         let text = [event.location, event.notes].compactMap { $0 }.joined(separator: " ")
         guard !text.isEmpty, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
             .compactMap(\.url)
-            .first { url in meetingHosts.contains { url.host?.contains($0) == true } }
+            .first(where: MeetingRules.isMeetingLink)
     }
 }

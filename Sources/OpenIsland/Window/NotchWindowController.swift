@@ -150,6 +150,12 @@ final class NotchWindowController {
     }
 
     /// Klavye kısayolu: imleç olmadan aç/kapat. Açılınca panel key olur, Esc ile kapanır.
+    func toggleFromKeyboard(tab: ExpandedTab) {
+        if case .expanded(tab) = model.machine.phase { model.send(.escapePressed); return }
+        model.send(.selectTab(tab))
+        if !model.machine.isExpanded { toggleFromKeyboard() }
+    }
+
     func toggleFromKeyboard() {
         if model.machine.isExpanded {
             model.send(.escapePressed)

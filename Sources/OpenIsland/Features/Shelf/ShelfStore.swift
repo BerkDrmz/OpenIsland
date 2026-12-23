@@ -15,11 +15,50 @@ struct ShelfItem: Identifiable, Hashable, Sendable {
 
 /// Diskteki kalıcı kayıt. Bookmark, dosya taşınsa veya yeniden adlandırılsa da onu bulur.
 /// Uygulama sandbox'sız olduğu için security-scoped bookmark gerekmez; normal bookmark yeterlidir.
-private struct PersistedShelfItem: Codable {
+private struct PersistedShelfItem: Codable, Sendable {
     let id: UUID
     let bookmark: Data?
     let path: String
     let isTemporaryCopy: Bool
+}
+
+/// Raf kaydını arka planda yazar. Bookmark üretmek dosya sistemi erişimidir; her öğe için yalnız bir kez (veya yolu
+/// değişince) üretilir. Erişilemeyen öğenin (ör. çıkarılmış disk) eski bookmark'ı korunur.
+private final class ShelfPersistence: @unchecked Sendable {
+    private let url: URL
+    private let writer = CoalescedWriter(label: "OpenIsland.shelf.save")
+    /// Yalnız `writer` kuyruğunda ve ilk yüklemede (kuyruk boşken) kullanılır.
+    private var bookmarks: [UUID: (path: String, data: Data)] = [:]
+    private let lock = NSLock()
+
+    init(url: URL) { self.url = url }
+
+    func seed(_ records: [PersistedShelfItem]) {
+        lock.withLock {
+            for record in records { if let data = record.bookmark { bookmarks[record.id] = (record.path, data) } }
+        }
+    }
+
+    func save(_ items: [ShelfItem]) { writer.submit { [self] in write(items) } }
+    func flush() { writer.flush() }
+
+    private func write(_ items: [ShelfItem]) {
+        var next: [UUID: (path: String, data: Data)] = [:]
+        let known = lock.withLock { bookmarks }
+        let records = items.map { item -> PersistedShelfItem in
+            let path = item.url.path
+            var entry = known[item.id].flatMap { $0.path == path || item.isMissing ? $0 : nil }
+            if entry == nil, !item.isMissing,
+               let data = try? item.url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                entry = (path, data)
+            }
+            if let entry { next[item.id] = entry }
+            return PersistedShelfItem(id: item.id, bookmark: entry?.data, path: path, isTemporaryCopy: item.isTemporaryCopy)
+        }
+        lock.withLock { bookmarks = next }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
 }
 
 /// Dosya rafı. Finder dosyaları referans olarak (kopyalanmadan) tutulur; tarayıcıdan sürüklenen görseller,
@@ -45,6 +84,7 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
     /// `.data` file promise'leri (Mail ekleri vb.) kapsar; metin ve web bağlantıları da kabul edilir.
     static let acceptedTypes: [UTType] = [.fileURL, .image, .data, .url, .plainText]
     @ObservationIgnored private let storeURL: URL
+    @ObservationIgnored private let persistence: ShelfPersistence
     @ObservationIgnored private var thumbnailsRequested = false
     @ObservationIgnored private var thumbnailRequests: [URL: (id: UUID, token: UUID)] = [:]
     @ObservationIgnored private let promiseQueue: OperationQueue = {
@@ -69,6 +109,7 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
             ? AppPaths.support.appendingPathComponent("Caches/Shelf", isDirectory: true)
             : base.appendingPathComponent("io.github.openisland/Shelf", isDirectory: true))
         self.storeURL = persistenceURL ?? AppPaths.support.appendingPathComponent("shelf.json")
+        persistence = ShelfPersistence(url: storeURL)
         super.init()
         try? FileManager.default.createDirectory(at: self.storage, withIntermediateDirectories: true)
     }
@@ -164,7 +205,7 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
     func ingest(pasteboard: NSPasteboard) -> Bool {
         let urls = Self.fileURLs(from: pasteboard)
         if !urls.isEmpty {
-            urls.forEach { add($0, temporary: false) }
+            add(urls, temporary: false)
             selectDropped(urls)
             return true
         }
@@ -217,11 +258,17 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
             .filter(\.isFileURL)
     }
 
-    func add(_ url: URL, temporary: Bool) {
-        guard url.isFileURL, !items.contains(where: { $0.url == url }) else { return }
-        items.append(ShelfItem(url: url, isTemporaryCopy: temporary))
+    func add(_ url: URL, temporary: Bool) { add([url], temporary: temporary) }
+
+    /// Toplu ekleme: liste bir kez değişir, kayıt bir kez ve arka planda yazılır (yüzlerce dosyada ada donmaz).
+    func add(_ urls: [URL], temporary: Bool) {
+        var known = Set(items.map(\.url))
+        let added = urls.filter { $0.isFileURL && known.insert($0).inserted }
+            .map { ShelfItem(url: $0, isTemporaryCopy: temporary) }
+        guard !added.isEmpty else { return }
+        items.append(contentsOf: added)
         onCountChange?(items.count)
-        if thumbnailsRequested { loadThumbnail(for: url) }
+        if thumbnailsRequested { added.forEach(loadThumbnail) }
         save()
     }
 
@@ -231,6 +278,7 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
     func restore() {
         guard let data = try? Data(contentsOf: storeURL),
               let saved = try? JSONDecoder().decode([PersistedShelfItem].self, from: data), !saved.isEmpty else { return }
+        persistence.seed(saved)
         Task.detached(priority: .utility) { [weak self] in
             let restored = saved.map(Self.resolve)
             await MainActor.run {
@@ -258,18 +306,10 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
         return ShelfItem(id: record.id, url: url, isTemporaryCopy: record.isTemporaryCopy)
     }
 
-    private func save() {
-        let records = items.map { item in
-            PersistedShelfItem(
-                id: item.id,
-                bookmark: item.isMissing ? nil : try? item.url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil),
-                path: item.url.path,
-                isTemporaryCopy: item.isTemporaryCopy
-            )
-        }
-        guard let data = try? JSONEncoder().encode(records) else { return }
-        try? data.write(to: storeURL, options: .atomic)
-    }
+    private func save() { persistence.save(items) }
+
+    /// Uygulama kapanırken bekleyen kayıt diske iner.
+    func flush() { persistence.flush() }
 
     /// Raf gösterildiğinde (olay güdümlü): küçük resimler ilk kez üretilir ve dosyaların hâlâ
     /// yerinde olup olmadığı tek seferlik doğrulanır. Raf hiç açılmazsa bu maliyet hiç oluşmaz.
@@ -278,7 +318,7 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
             let exists = FileManager.default.isReadableFile(atPath: items[index].url.path)
             let recovered = items[index].isMissing && exists
             if items[index].isMissing == exists { items[index].isMissing = !exists }
-            if recovered && thumbnailsRequested { loadThumbnail(for: items[index].url) }
+            if recovered && thumbnailsRequested { loadThumbnail(for: items[index]) }
             if !exists {
                 thumbnails[items[index].url] = nil
                 thumbnailRequests[items[index].url] = nil
@@ -286,7 +326,7 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
         }
         if !thumbnailsRequested {
             thumbnailsRequested = true
-            items.filter { !$0.isMissing }.forEach { loadThumbnail(for: $0.url) }
+            items.filter { !$0.isMissing }.forEach(loadThumbnail)
         }
     }
 
@@ -411,7 +451,8 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
 
     /// Bırakılan dosyalar seçilir: işlemler menüsü doğrudan onları hedefler. Raftakilerin hepsiyse seçim gerekmez.
     private func selectDropped(_ urls: [URL]) {
-        let ids = Set(items.filter { urls.contains($0.url) }.map(\.id))
+        let dropped = Set(urls)
+        let ids = Set(items.filter { dropped.contains($0.url) }.map(\.id))
         guard !ids.isEmpty, ids.count < items.count else { return }
         selection = ids
         selectionAnchor = ids.first
@@ -520,9 +561,9 @@ final class ShelfStore: NSObject, NSSharingServiceDelegate {
         }
     }
 
-    private func loadThumbnail(for url: URL) {
-        guard let item = items.first(where: { $0.url == url && !$0.isMissing }) else { return }
-        let id = item.id
+    private func loadThumbnail(for item: ShelfItem) {
+        guard !item.isMissing else { return }
+        let id = item.id, url = item.url
         let token = UUID()
         thumbnailRequests[url] = (id, token)
         thumbnails[url] = NSWorkspace.shared.icon(forFile: url.path) // anında yer tutucu

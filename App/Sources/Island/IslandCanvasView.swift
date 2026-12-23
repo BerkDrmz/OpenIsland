@@ -197,7 +197,9 @@ final class IslandCanvasView: NSView {
         let closing = exitingShell && !target.presentation.isExpanded && target.presentation != .dropTarget
         let outgoing = closing ? slots.last { $0.key.usesPanelReveal && !$0.isRemoving } : nil
         let readyOpening = closing ? nil : morph(toLayout: target.layout, presentation: target.presentation)
-        if model.presentation != displayedPresentation || model.presentation.expandedTab != displayedTab {
+        let key = ContentKey(model.presentation, notice: model.notice, metrics: model.metrics)
+        if model.presentation != displayedPresentation || model.presentation.expandedTab != displayedTab
+            || slots.last(where: { !$0.isRemoving }).map({ $0.key != key }) == true {
             let t0 = CACurrentMediaTime()
             rebuildContent(animated: true, deferringRemovalOf: outgoing)
             if FrameDriver.isLogging { FrameDriver.note(String(format: "rebuildContent %.2f ms", (CACurrentMediaTime() - t0) * 1000)) }
@@ -300,7 +302,8 @@ final class IslandCanvasView: NSView {
         CATransaction.setDisableActions(true)
         media.retarget(presentation: presentation, metrics: model.metrics, spec: spec, style: style, at: start,
                        closingFrom: model.isHoverCollapse && presentation == .compact(.media) && wasExpanded
-                           ? previousPresentation : nil)
+                           ? previousPresentation : nil,
+                       openingFrom: presentation.isExpanded && !wasExpanded ? width.value : nil)
         nativeSurface?.morph(to: .init(width: layout.size.width, height: layout.size.height,
                                      topRadius: layout.topCornerRadius, bottomRadius: layout.bottomCornerRadius,
                                      topInset: layout.topInset), spec: spec, at: start)
@@ -326,7 +329,7 @@ final class IslandCanvasView: NSView {
 
     private func rebuildContent(animated: Bool, deferringRemovalOf outgoing: ContentSlot? = nil) {
         let presentation = model.presentation
-        let key = ContentKey(presentation, notice: model.notice)
+        let key = ContentKey(presentation, notice: model.notice, metrics: model.metrics)
         displayedPresentation = presentation
         displayedTab = presentation.expandedTab
         let style = AppMotion.effectiveStyle(model.motionStyle)
@@ -562,6 +565,8 @@ final class IslandCanvasView: NSView {
 enum ContentKey: Equatable {
     case none
     case compact(CompactActivity)
+    /// Aynı etkinliğin çentik ışığı hâli (tercih değişince içerik yeniden kurulur).
+    case light(CompactActivity)
     case hud
     case unlocked
     case audio(IslandNotice?)
@@ -569,10 +574,11 @@ enum ContentKey: Equatable {
     case dropTarget
     case expanded
 
-    init(_ presentation: IslandPresentation, notice: IslandNotice?) {
+    init(_ presentation: IslandPresentation, notice: IslandNotice?, metrics: NotchMetrics) {
         switch presentation {
         case .idle, .peek(.none): self = .none
-        case .compact(let activity), .peek(let activity?): self = .compact(activity)
+        case .compact(let activity), .peek(let activity?):
+            self = IslandLayoutEngine.usesLight(activity, metrics: metrics) ? .light(activity) : .compact(activity)
         case .hud: self = .hud
         case .notice(.unlocked): self = .unlocked
         case .notice(.audioOutput): self = .audio(notice)
@@ -587,7 +593,10 @@ enum ContentKey: Equatable {
     var usesPanelReveal: Bool { isExpanded || self == .dropTarget }
 
     var usesLightweightReveal: Bool {
-        if case .compact = self { return true }
+        switch self {
+        case .compact, .light: return true
+        default: break
+        }
         return usesPanelReveal || self == .unlocked
     }
 }

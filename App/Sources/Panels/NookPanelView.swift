@@ -284,6 +284,7 @@ private final class NookCalendarView: FlippedView {
                 button.setAccessibilityLabel("\(time.stringValue) \(event.title)")
                 button.setAccessibilityHelp("Takvim'de aç")
                 events.addSubview(button)
+                if let url = event.meetingURL { events.addSubview(JoinPillView(event: event.title) { AppHandoff.open(url) }) }
             }
             if calendar.dayEvents.count > 2 {
                 let button = PlainButton { [calendar] in calendar.openInCalendarApp() }
@@ -313,8 +314,11 @@ private final class NookCalendarView: FlippedView {
         let ey = rowH + 6
         events.frame = CGRect(x: 0, y: ey, width: bounds.width, height: bounds.height - ey)
         var y: CGFloat = 0
-        for button in events.subviews {
-            guard let button = button as? PlainButton else { continue }
+        for (index, view) in events.subviews.enumerated() {
+            guard let button = view as? PlainButton, !(button is JoinPillView) else { continue }
+            // "Katıl" düğmesi kendi satırının hemen ardındadır ve sağa yaslanır; başlık ona yer bırakır.
+            let join = events.subviews.indices.contains(index + 1) ? events.subviews[index + 1] as? JoinPillView : nil
+            let available = bounds.width - (join.map { $0.preferredWidth + 6 } ?? 0)
             let labels = button.subviews
             var bx: CGFloat = 0
             var h: CGFloat = 0
@@ -330,7 +334,7 @@ private final class NookCalendarView: FlippedView {
                     bx += 3 + 6
                     h = max(h, 12)
                 case let t as TextLabel:
-                    let w = min(t.naturalWidth, bounds.width - bx)
+                    let w = min(t.naturalWidth, available - bx)
                     t.frame = CGRect(x: bx, y: 0, width: w, height: t.lineHeight)
                     bx += w + 6
                     h = max(h, t.lineHeight)
@@ -347,8 +351,37 @@ private final class NookCalendarView: FlippedView {
                 }
             }
             button.frame = pixelRect(CGRect(x: 0, y: y, width: labels.count == 1 && labels.first is TextLabel ? bounds.width : bx - 6, height: h))
+            if let join {
+                join.frame = pixelRect(CGRect(x: bounds.width - join.preferredWidth, y: y + (h - JoinPillView.height) / 2, width: join.preferredWidth, height: JoinPillView.height))
+            }
             y += h + 3
         }
+    }
+}
+
+/// Etkinlik satırındaki "Katıl" düğmesi: toplantı bağlantısını açar.
+@MainActor
+private final class JoinPillView: PlainButton {
+    static let height: CGFloat = 15
+    private let background = RoundedView(radius: JoinPillView.height / 2, fill: Palette.accentBlue.withAlphaComponent(0.28))
+    private let label = TextLabel("Katıl", font: Fonts.caption2, alignment: .center)
+
+    init(event: String, action: @escaping () -> Void) {
+        super.init(action: action)
+        label.setAccessibilityElement(false)
+        addSubview(background)
+        addSubview(label)
+        toolTip = "Toplantıya katıl"
+        setAccessibilityLabel("Katıl: \(event)")
+        setAccessibilityHelp("Toplantı bağlantısını açar")
+    }
+
+    var preferredWidth: CGFloat { pixelCeil(label.exactWidth) + 14 }
+
+    override func layout() {
+        super.layout()
+        background.frame = bounds
+        label.frame = CGRect(x: 0, y: (bounds.height - label.lineHeight) / 2, width: bounds.width, height: label.lineHeight)
     }
 }
 

@@ -63,24 +63,24 @@ struct NoticePresentation {
             showsInExpandedIsland = false
             bannerSymbol = "music.note"
             bannerText = title
-        case let .meeting(title, minutes):
-            leading = .symbol("calendar", IslandPalette.primary)
-            trailing = .value("\(minutes) dk", IslandPalette.primary)
+        case let .meeting(title, minutes, _):
+            leading = .symbol("calendar", .blue)
+            trailing = .value("\(minutes) dk", .blue)
             caption = title
             showsInExpandedIsland = true
             bannerSymbol = "calendar"
             bannerText = "\(title) · \(minutes) dk"
         case .timerFinished(let title):
-            leading = .symbol("checkmark.circle.fill", .green)
-            trailing = .symbol("checkmark")
+            leading = .symbol("timer", .orange)
+            trailing = .value("0:00", .orange)
             caption = title
             showsInExpandedIsland = true
             bannerSymbol = "checkmark.circle.fill"
             bannerText = title
-        case .transferFinished(let name):
-            leading = .symbol("arrow.down.circle.fill", .green)
-            trailing = .symbol("checkmark")
-            caption = "\(name) indirildi"
+        case .transferFinished(let name, _):
+            leading = .symbol("arrow.down.circle", .green)
+            trailing = .value("Bitti", .green)
+            caption = name
             showsInExpandedIsland = true
             bannerSymbol = "arrow.down.circle.fill"
             bannerText = caption

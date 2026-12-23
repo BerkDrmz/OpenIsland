@@ -60,6 +60,37 @@ final class Preferences {
     /// yalnız ada kanat açmaz (bitiş bildirimi değişmez).
     var timerActivity: Bool { didSet { persist(timerActivity, "timerActivity") } }
     var globalHotKey: Bool { didSet { persist(globalHotKey, "globalHotKey") } }
+    /// Değiştirilebilir kısayollar; boş bırakılan sekmenin kısayolu yoktur. `globalHotKey` hepsini birden kapatır.
+    private(set) var shortcuts: [ShortcutAction: KeyShortcut] = [:]
+    func setShortcut(_ shortcut: KeyShortcut?, for action: ShortcutAction) {
+        guard shortcuts[action] != shortcut else { return }
+        shortcuts[action] = shortcut
+        // Boş değer de saklanır: varsayılanı silen kullanıcıya varsayılan geri gelmez.
+        persist(Dictionary(uniqueKeysWithValues: ShortcutAction.all.compactMap { action -> (String, [Int])? in
+            if let value = shortcuts[action] { return (action.key, [Int(value.keyCode), Int(value.modifiers.rawValue)]) }
+            return action == .toggle ? (action.key, []) : nil
+        }), "shortcuts")
+    }
+    private static func loadShortcuts(_ defaults: UserDefaults) -> [ShortcutAction: KeyShortcut] {
+        guard let saved = defaults.dictionary(forKey: "shortcuts") as? [String: [Int]] else { return [.toggle: .defaultToggle] }
+        var result: [ShortcutAction: KeyShortcut] = saved["toggle"] == nil ? [.toggle: .defaultToggle] : [:]
+        for (key, value) in saved {
+            guard let action = ShortcutAction(key: key), value.count == 2, (0...0xFFFF).contains(value[0]), (0...0xFFFF).contains(value[1]) else { continue }
+            let shortcut = KeyShortcut(keyCode: UInt32(value[0]), modifiers: .init(rawValue: UInt32(value[1])))
+            if shortcut.isAllowed { result[action] = shortcut }
+        }
+        return result
+    }
+    /// Pano: kopyaların kendiliğinden silinme süresi ve hiç saklanmayan uygulamalar.
+    var clipboardRetention: ClipboardRetention { didSet { persist(clipboardRetention.rawValue, "clipboardRetention") } }
+    var clipboardExcludedApps: [String] { didSet { persist(clipboardExcludedApps, "clipboardExcludedApps") } }
+    var hiddenCalendars: [String] { didSet { persist(hiddenCalendars, "hiddenCalendars") } }
+    /// Hatırlatma toplantıdan kaç dakika önce gelsin.
+    var meetingLeadMinutes: Int { didSet { persist(meetingLeadMinutes, "meetingLeadMinutes") } }
+    /// Kapalı adada ilerleme: çentiğin kenarındaki ışık ya da iki yandaki kanatlar.
+    var notchLight: Bool { didSet { persist(notchLight, "notchLight") } }
+    /// Yeni sürüm var mı diye günde en çok bir kez, uyanma/açılış olayında bakılır.
+    var checksForUpdates: Bool { didSet { persist(checksForUpdates, "checksForUpdates") } }
     var unlockNotices: Bool { didSet { persist(unlockNotices, "unlockNotices") } }
     var fullscreenBehavior: FullscreenBehavior { didSet { persist(fullscreenBehavior.rawValue, "fullscreenBehavior") } }
     var motionStyle: MotionStyle { didSet { persist(motionStyle.rawValue, "motionStyle") } }
@@ -163,6 +194,14 @@ final class Preferences {
         transferActivity = bool("transferActivity", true)
         timerActivity = bool("timerActivity", true)
         globalHotKey = bool("globalHotKey", true)
+        shortcuts = Self.loadShortcuts(defaults)
+        clipboardRetention = ClipboardRetention(rawValue: defaults.string(forKey: "clipboardRetention") ?? "") ?? .unlimited
+        clipboardExcludedApps = defaults.stringArray(forKey: "clipboardExcludedApps") ?? []
+        hiddenCalendars = defaults.stringArray(forKey: "hiddenCalendars") ?? []
+        let lead = defaults.object(forKey: "meetingLeadMinutes") as? Int ?? 5
+        meetingLeadMinutes = MeetingRules.leadMinutes.contains(lead) ? lead : 5
+        notchLight = bool("notchLight", true)
+        checksForUpdates = bool("checksForUpdates", false)
         unlockNotices = bool("unlockNotices", true)
         fullscreenBehavior = FullscreenBehavior(rawValue: defaults.string(forKey: "fullscreenBehavior") ?? "") ?? .smart
         motionStyle = MotionStyle(rawValue: defaults.string(forKey: "motionStyle") ?? "") ?? .expressive
@@ -177,8 +216,16 @@ final class Preferences {
 
     var islandConfiguration: IslandConfiguration {
         IslandConfiguration(expandsOnHover: expandsOnHover, hoverExpandDelay: hoverDelay,
-                            collapseGraceDelay: motionStyle.collapseGraceDelay)
+                            collapseGraceDelay: motionStyle.collapseGraceDelay,
+                            usesNotchLight: Self.drawsNotchLight && notchLight, supportsNoticeActions: Self.drawsNotchLight)
     }
+
+    /// Çentik ışığı ve bildirim düğmeleri yalnız günlük (AppKit) uygulamada çizilir.
+    #if OPENISLAND_APPKIT
+    static let drawsNotchLight = true
+    #else
+    static let drawsNotchLight = false
+    #endif
 
     /// Yalnızca .app paketi olarak çalışırken anlamlıdır (SMAppService paket kimliği ister).
     var launchAtLogin: Bool {

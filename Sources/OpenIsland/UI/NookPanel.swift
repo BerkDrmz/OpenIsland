@@ -175,6 +175,7 @@ private struct NookCalendarWidget: View {
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(calendar.dayEvents.prefix(Self.maximumEvents)) { event in
+                    HStack(spacing: 6) {
                     Button { calendar.open(event) } label: {
                         HStack(spacing: 6) {
                             Capsule().fill(event.calendarColor.map(Color.init(nsColor:)) ?? .blue).frame(width: 3, height: 12)
@@ -186,6 +187,17 @@ private struct NookCalendarWidget: View {
                     }
                     .buttonStyle(.plain)
                     .help("Takvim'de aç")
+                    if let url = event.meetingURL {
+                        Spacer(minLength: 0)
+                        Button("Katıl") { AppHandoff.open(url) }
+                            .buttonStyle(.plain)
+                            .font(IslandType.caption2)
+                            .padding(.horizontal, 7)
+                            .background(Capsule().fill(Color.blue.opacity(0.28)))
+                            .help("Toplantıya katıl")
+                            .accessibilityLabel("Katıl: \(event.title)")
+                    }
+                    }
                 }
                 if calendar.dayEvents.count > Self.maximumEvents {
                     Button(action: calendar.openInCalendarApp) {

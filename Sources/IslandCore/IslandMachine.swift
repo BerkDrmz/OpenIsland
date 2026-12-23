@@ -14,11 +14,17 @@ public enum CompactActivity: Sendable, Equatable, Hashable {
     /// Dosya aktarımı (indirme, AirDrop alma, Finder kopyası) — kısa ömürlü olduğu için en öncelikli.
     case transfer
     case media, timer, shelf
+    /// Yaklaşan toplantı: yalnız çentik ışığında gösterilir (son 10 dakika).
+    case meeting
+
+    /// Çentik ışığı ilerlemeyi gösterir; raftaki öğe sayısı ilerleme değildir, kanatta kalır.
+    public var showsProgress: Bool { self != .shelf }
 
     /// Bildirim önceliğiyle aynı ölçek: bu değerin altındaki bildirimler etkinliğin üstüne binmez.
     public var priority: Int {
         switch self {
         case .transfer: 55
+        case .meeting: 30
         case .timer: 25
         case .media: 15
         case .shelf: 5
@@ -110,6 +116,8 @@ public enum NoticeTiming {
     public static let lowBattery: TimeInterval = 3.5
     /// Kritik pil ve yaklaşan toplantı.
     public static let important: TimeInterval = 4.0
+    /// Düğmeli bildirim: okuyup düğmeye uzanacak kadar.
+    public static let actionable: TimeInterval = 6.0
     /// İmleç bildirimin üzerindeyken süre dolarsa bildirim kapanmaz; imleç ayrıldıktan sonra bu kadar kalır.
     public static let lingerAfterHover: TimeInterval = 0.8
 }
@@ -120,9 +128,9 @@ public enum IslandNotice: Sendable, Equatable, Hashable {
     /// Ses çıkışı bağlandı/ayrıldı. Pil yüzdesi için güvenilir public API olmadığından gösterilmez.
     case audioOutput(name: String, kind: AudioOutputKind, connected: Bool)
     case nowPlaying(title: String, artist: String)
-    case meeting(title: String, minutes: Int)
+    case meeting(title: String, minutes: Int, url: URL? = nil)
     case timerFinished(title: String)
-    case transferFinished(name: String)
+    case transferFinished(name: String, url: URL? = nil)
     case transferEnded(name: String, outcome: TransferOutcome)
     case networkChanged(isAvailable: Bool)
     case displayChanged(name: String, kind: DisplayChangeKind)
@@ -140,12 +148,35 @@ public enum IslandNotice: Sendable, Equatable, Hashable {
             case .low: NoticeTiming.lowBattery
             case .pluggedIn, .unplugged, .chargingStarted, .chargingStopped, .full: NoticeTiming.power
             }
-        case .meeting: NoticeTiming.important
+        case .meeting: hasActions ? NoticeTiming.actionable : NoticeTiming.important
+        case .transferFinished where hasActions: NoticeTiming.actionable
         case .nowPlaying: NoticeTiming.trackChange
         case .timerFinished, .transferFinished, .transferEnded: NoticeTiming.standard
         case .audioOutput, .airDropSent, .networkChanged, .displayChanged: NoticeTiming.brief
         case .colorPicked: NoticeTiming.glance
         case .unlocked: NoticeTiming.unlock
+        }
+    }
+
+    /// Kendi işini düğmeyle sunan bildirimler: toplantıya katıl, dosyayı göster, odağı uzat.
+    public var hasActions: Bool {
+        switch self {
+        case .meeting, .timerFinished: true
+        case .transferFinished(_, let url): url != nil
+        default: false
+        }
+    }
+
+    /// Bildirimin gövdesine dokununca açılacak sekme (yoksa son sekme).
+    public var relatedTab: ExpandedTab? {
+        switch self {
+        case .meeting: .nook
+        case .timerFinished: .focus
+        case .transferFinished, .transferEnded, .airDropSent: .shelf
+        case .audioOutput: .mixer
+        case .nowPlaying: .media
+        case .power: .system
+        case .networkChanged, .displayChanged, .colorPicked, .unlocked: nil
         }
     }
 
@@ -257,6 +288,10 @@ public enum IslandEvent: Sendable, Equatable {
     /// içeriği örtmesin diye gizlenir (hover ile açılma çalışmaya devam eder).
     case fullscreenChanged(isFullscreen: Bool)
     case noticeRequested(IslandNotice)
+    /// Bildirimdeki düğmeye basıldı: bildirim hemen kapanır.
+    case noticeHandled
+    /// Toplantıya 10 dakikadan az kaldı / toplantı başladı.
+    case meetingSoonChanged(isActive: Bool)
     /// Ekran kilitlendi / oturum arka plana alındı: yarım kalan kilit açılma geri bildirimi iptal edilir ve
     /// (sabitlenmemişse) açık ada kapanır; kilit açılınca temiz durumdan başlanır.
     case systemLocked
@@ -286,6 +321,10 @@ public struct IslandConfiguration: Sendable, Equatable {
     /// Müzik duraklatılınca kompakt medya bu kadar kalır: çubuklar sakin forma yerleşir; bu sürede yeniden
     /// çalınırsa kanat kapanıp açılmaz, nabız sakin formdan desene döner. Süre dolunca ada çentiğe döner.
     public var pausedMediaLinger: TimeInterval
+    /// Kapalı adada ilerleme çentik ışığıyla gösterilir (kanatlar açılmaz).
+    public var usesNotchLight: Bool
+    /// Bildirim düğmeleri çizilebiliyor: imleç bildirime gelince ada açılmaz, düğmeler tıklanabilir kalır.
+    public var supportsNoticeActions: Bool
 
     public init(
         expandsOnHover: Bool = true,
@@ -294,7 +333,9 @@ public struct IslandConfiguration: Sendable, Equatable {
         dropConfirmationDelay: TimeInterval = 1.4,
         dragExitGraceDelay: TimeInterval = 0.45,
         hudDuration: TimeInterval = 1.6,
-        pausedMediaLinger: TimeInterval = 3.0
+        pausedMediaLinger: TimeInterval = 3.0,
+        usesNotchLight: Bool = false,
+        supportsNoticeActions: Bool = false
     ) {
         self.expandsOnHover = expandsOnHover
         self.hoverExpandDelay = hoverExpandDelay
@@ -303,6 +344,8 @@ public struct IslandConfiguration: Sendable, Equatable {
         self.dragExitGraceDelay = dragExitGraceDelay
         self.hudDuration = hudDuration
         self.pausedMediaLinger = pausedMediaLinger
+        self.usesNotchLight = usesNotchLight
+        self.supportsNoticeActions = supportsNoticeActions
     }
 }
 
@@ -317,6 +360,7 @@ public struct IslandContext: Sendable, Equatable {
     public fileprivate(set) var isTransferActive = false
     public fileprivate(set) var isFullscreen = false
     public fileprivate(set) var isTimerRunning = false
+    public fileprivate(set) var isMeetingSoon = false
     public fileprivate(set) var shelfItemCount = 0
     public fileprivate(set) var isFileDragActive = false
     /// Kapanma zamanlayıcısı kurulu (imleç ayrıldı, tolerans süresi işliyor).
@@ -381,10 +425,15 @@ public struct IslandMachine: Sendable, Equatable {
     private var isKeptOpen: Bool { context.isPinned || context.isHeld || context.isDemoMode }
 
     /// Kullanıcı etkileşimi yokken adanın döneceği etkinlik
-    /// (öncelik: aktarım > medya > zamanlayıcı > raf).
+    /// (öncelik: aktarım > medya > zamanlayıcı > raf; çentik ışığında aktarım > toplantı > zamanlayıcı > medya > raf).
     public var restingActivity: CompactActivity? {
         if context.isFullscreen { return nil } // tam ekran içerik (ör. video) kanatlarla örtülmez
         if context.isTransferActive { return .transfer }
+        if configuration.usesNotchLight {
+            // Işıkta geri sayımlar parça konumundan önce gelir: süresi olan iş gözden kaçmasın.
+            if context.isMeetingSoon { return .meeting }
+            if context.isTimerRunning { return .timer }
+        }
         if context.isMediaPlaying || context.isMediaLingering { return .media }
         if context.isTimerRunning { return .timer }
         if context.shelfItemCount > 0 { return .shelf }
@@ -393,6 +442,12 @@ public struct IslandMachine: Sendable, Equatable {
 
     public var restingPhase: IslandPhase {
         restingActivity.map(IslandPhase.compact) ?? .idle
+    }
+
+    /// Düğmeli bildirim ekranda: fare görsel panele gider, imlecin gelişi adayı açmaz.
+    public var presentsNoticeActions: Bool {
+        guard configuration.supportsNoticeActions, hud == nil, case .notice(let notice) = presentation else { return false }
+        return notice.hasActions
     }
 
     public var presentation: IslandPresentation {
@@ -426,6 +481,7 @@ public struct IslandMachine: Sendable, Equatable {
             guard !context.isHovering else { return [] }
             context.isHovering = true
             invalidatePendingTimers() // sönümlenmeyi ve bekleyen kapanmayı iptal eder
+            if presentsNoticeActions { return [] }
             switch phase {
             case .idle, .compact:
                 phase = .peek
@@ -589,7 +645,21 @@ public struct IslandMachine: Sendable, Equatable {
             if pendingConnectionNotice == notice { pendingConnectionNotice = nil }
             noticeToken &+= 1
             noticeAwaitsPointerExit = false
+            // Hover ile açılma sayımı sürerken düğmeli bildirim geldi: ada düğmelerin üstüne açılmasın.
+            if presentsNoticeActions { invalidatePendingTimers() }
             return [.schedule(.noticeDismiss, token: noticeToken, after: notice.duration)]
+
+        case .noticeHandled:
+            guard notice != nil else { return [] }
+            notice = nil
+            noticeToken &+= 1
+            noticeAwaitsPointerExit = false
+            return isExpanded ? [] : activatePendingFeedback()
+
+        case .meetingSoonChanged(let isActive):
+            context.isMeetingSoon = isActive
+            settleIfResting()
+            return []
 
         case .systemLocked:
             pendingConnectionNotice = nil

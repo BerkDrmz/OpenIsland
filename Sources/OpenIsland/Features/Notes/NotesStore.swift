@@ -1,4 +1,5 @@
 import AppKit
+import IslandCore
 import UniformTypeIdentifiers
 
 /// Quick Notes: tek bir Markdown dosyası, yazma durduktan 0,6 sn sonra atomik kaydedilir.
@@ -9,20 +10,29 @@ final class NotesStore {
         didSet { scheduleSave() }
     }
 
-    @ObservationIgnored private let fileURL = AppPaths.support.appendingPathComponent("QuickNotes.md")
+    @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var lastSavedText: String
+    /// Dosya var ama okunamadı: üzerine yazmadan önce kenara alınır (not kaybolmaz).
+    @ObservationIgnored private var hasUnreadableFile: Bool
 
-    init() {
-        let initialText = (try? String(contentsOf: AppPaths.support.appendingPathComponent("QuickNotes.md"), encoding: .utf8)) ?? ""
+    init(fileURL: URL = AppPaths.support.appendingPathComponent("QuickNotes.md")) {
+        self.fileURL = fileURL
+        let loaded = SafeStorage.loadText(at: fileURL)
+        let initialText = loaded.value ?? ""
         text = initialText
         lastSavedText = initialText
+        hasUnreadableFile = loaded.isUnreadable
     }
 
     func flush() {
         saveTask?.cancel()
         saveTask = nil
         guard text != lastSavedText else { return }
+        if hasUnreadableFile {
+            guard SafeStorage.setAside(fileURL) else { return } // metin bellekte kalır, eski dosyaya dokunulmaz
+            hasUnreadableFile = false
+        }
         do {
             try text.write(to: fileURL, atomically: true, encoding: .utf8)
             lastSavedText = text
@@ -79,14 +89,19 @@ final class LauncherStore {
     /// başına iki kez (ipucu + erişilebilirlik) yeniden hesaplanıyordu. Simge önbelleğiyle aynı ömür: öğe kaldırılınca silinir.
     @ObservationIgnored private var titleCache: [UUID: String] = [:]
 
-    @ObservationIgnored private let storeURL = AppPaths.support.appendingPathComponent("launcher.json")
+    @ObservationIgnored private let storeURL: URL
+    @ObservationIgnored private var hasUnreadableFile = false
 
     init(fetchShortcuts: (@Sendable () async -> ShortcutsListResult)? = nil,
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init,
+         storeURL: URL = AppPaths.support.appendingPathComponent("launcher.json")) {
         self.fetchOverride = fetchShortcuts
         self.now = now
-        load()
-        if items.isEmpty {
+        self.storeURL = storeURL
+        switch SafeStorage.loadJSON([LauncherItem].self, at: storeURL) {
+        case .value(let saved): items = saved // boş liste de kullanıcının seçimidir
+        case .unreadable: hasUnreadableFile = true
+        case .missing: // yalnız ilk çalıştırma: hazır kısayollar
             items = ["/System/Applications/Calendar.app", "/System/Applications/Notes.app", "/Applications/Safari.app", "/System/Applications/Utilities/Terminal.app"]
                 .filter { FileManager.default.fileExists(atPath: $0) }
                 .map { LauncherItem(kind: .app(path: $0)) }
@@ -251,13 +266,11 @@ final class LauncherStore {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(items) else { return }
+        if hasUnreadableFile {
+            guard SafeStorage.setAside(storeURL) else { return }
+            hasUnreadableFile = false
+        }
         try? data.write(to: storeURL, options: .atomic)
-    }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: storeURL),
-              let saved = try? JSONDecoder().decode([LauncherItem].self, from: data) else { return }
-        items = saved
     }
 }
 

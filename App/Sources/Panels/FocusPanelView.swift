@@ -7,6 +7,8 @@ import IslandCore
 @MainActor
 final class FocusPanelView: FlippedView, IslandPanel {
     private let timer: FocusTimer
+    private let history: FocusHistoryStore
+    private let summary: FocusSummaryView
     private let wheel: FocusMinuteWheel
     private let unit = TextLabel("dk odak", font: NSFont.systemFont(ofSize: 13, weight: .medium), color: Palette.secondary)
     private let countdown = TextLabel("", font: NSFont.monospacedDigitSystemFont(ofSize: 36, weight: .light))
@@ -16,12 +18,14 @@ final class FocusPanelView: FlippedView, IslandPanel {
     private let cancel = CircleTextButton()
     private var wasIdle: Bool?
     private lazy var ticker = SecondTicker { [weak self] in self?.updateCountdown() }
-    private lazy var observer = Observer(track: { [timer] in
-        _ = timer.runState; _ = timer.minutes
+    private lazy var observer = Observer(track: { [timer, history] in
+        _ = timer.runState; _ = timer.minutes; _ = history.days
     }, apply: { [weak self] in self?.update() })
 
-    init(timer: FocusTimer, haptics: @escaping () -> Bool = { false }) {
+    init(timer: FocusTimer, history: FocusHistoryStore, haptics: @escaping () -> Bool = { false }) {
         self.timer = timer
+        self.history = history
+        summary = FocusSummaryView()
         wheel = FocusMinuteWheel(value: Int(timer.minutes), range: FocusTimer.minuteRange,
                                  rowHeight: IslandLayoutEngine.Focus.wheelRowHeight)
         super.init(frame: .zero)
@@ -36,7 +40,7 @@ final class FocusPanelView: FlippedView, IslandPanel {
         cancel.configure(title: "İptal", tint: nil)
         countdown.minimumScaleFactor = 0.7
         unit.setAccessibilityElement(false)
-        [wheel, unit, countdown, detail, ring, cancel, main].forEach(addSubview)
+        [wheel, unit, countdown, detail, ring, cancel, main, summary].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -56,7 +60,8 @@ final class FocusPanelView: FlippedView, IslandPanel {
         }
         wasIdle = idle
         wheel.set(value: Int(timer.minutes))
-        for view in [wheel, unit] as [NSView] { view.isHidden = !idle }
+        for view in [wheel, unit, summary] as [NSView] { view.isHidden = !idle }
+        if idle { summary.update(today: history.today(), week: history.week(), todayIndex: history.weekdayIndex()) }
         for view in [countdown, detail, ring, cancel] as [NSView] { view.isHidden = idle }
         switch timer.runState {
         case .idle: main.configure(title: "Başlat", tint: .systemGreen)
@@ -93,7 +98,10 @@ final class FocusPanelView: FlippedView, IslandPanel {
         let h = bounds.height
         let idle = timer.runState == .idle
         // Sol grup (çark ya da geri sayım) ile düğmeler panelde ortalanır; ada başlık yüzünden içerikten geniş açılabilir.
-        let gap: CGFloat = 36
+        // Dururken en sağda günün ve haftanın toplamı durur; üç sütun birlikte ortalanır.
+        let gap: CGFloat = idle ? 20 : 36
+        let summaryGap: CGFloat = 26
+        let summaryWidth = idle ? FocusSummaryView.width + summaryGap : 0
         let buttons = idle ? f.ringSize : 2 * f.ringSize + f.buttonSpacing
         let maxText = max(bounds.width - buttons - gap, 0)
         let leftWidth: CGFloat
@@ -103,7 +111,9 @@ final class FocusPanelView: FlippedView, IslandPanel {
             let natural = max(countdown.naturalWidth, detail.naturalWidth)
             leftWidth = min(natural, maxText)
         }
-        let x0 = max((bounds.width - leftWidth - gap - buttons) / 2, 0)
+        let x0 = max((bounds.width - leftWidth - gap - buttons - summaryWidth) / 2, 0)
+        summary.frame = pixelRect(CGRect(x: x0 + leftWidth + gap + buttons + summaryGap, y: (h - FocusSummaryView.height) / 2,
+                                         width: FocusSummaryView.width, height: FocusSummaryView.height))
         let ringFrame = CGRect(x: x0 + leftWidth + gap + buttons - f.ringSize, y: (h - f.ringSize) / 2,
                                width: f.ringSize, height: f.ringSize)
         let inset = (f.ringSize - f.buttonSize) / 2
@@ -118,6 +128,63 @@ final class FocusPanelView: FlippedView, IslandPanel {
         let top = (h - ch - dh) / 2
         countdown.frame = CGRect(x: x0, y: top, width: leftWidth, height: ch)
         detail.frame = CGRect(x: x0, y: top + ch, width: leftWidth, height: dh)
+    }
+}
+
+/// Bugünün ve haftanın odak toplamı ile haftanın yedi günü. Yalnız kayıt değişince ya da panel açılınca güncellenir.
+@MainActor
+private final class FocusSummaryView: FlippedView {
+    static let width: CGFloat = 112
+    static let height: CGFloat = 80
+    private let todayTitle = TextLabel("Bugün", font: Fonts.caption2, color: Palette.secondary)
+    private let todayValue = TextLabel("", font: Fonts.numeric, alignment: .right)
+    private let weekTitle = TextLabel("Bu hafta", font: Fonts.caption2, color: Palette.secondary)
+    private let weekValue = TextLabel("", font: Fonts.numeric, alignment: .right)
+    private let bars = (0..<7).map { _ in RoundedView(radius: 2, fill: Palette.track) }
+    private var shares = [CGFloat](repeating: 0, count: 7)
+
+    init() {
+        super.init(frame: .zero)
+        [todayTitle, todayValue, weekTitle, weekValue].forEach { $0.setAccessibilityElement(false); addSubview($0) }
+        bars.forEach(addSubview)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(today: FocusHistoryRules.Day, week: [FocusHistoryRules.Day], todayIndex: Int) {
+        let total = week.reduce(0) { $0 + $1.seconds }
+        todayValue.set(FocusHistoryRules.text(today.seconds))
+        weekValue.set(FocusHistoryRules.text(total))
+        let top = max(week.map(\.seconds).max() ?? 0, 1)
+        for (index, bar) in bars.enumerated() {
+            let seconds = week.indices.contains(index) ? week[index].seconds : 0
+            shares[index] = CGFloat(seconds / top)
+            bar.fill = seconds <= 0 ? Palette.track : index == todayIndex ? .systemOrange : NSColor.systemOrange.withAlphaComponent(0.55)
+        }
+        setAccessibilityLabel("Bugün \(todayValue.stringValue), \(today.sessions) oturum. Bu hafta \(weekValue.stringValue)")
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let line = max(todayTitle.lineHeight, todayValue.lineHeight)
+        for (index, pair) in [(todayTitle, todayValue), (weekTitle, weekValue)].enumerated() {
+            let y = CGFloat(index) * (line + 2)
+            pair.0.frame = CGRect(x: 0, y: y + (line - pair.0.lineHeight) / 2, width: pair.0.naturalWidth, height: pair.0.lineHeight)
+            let left = pair.0.naturalWidth + 4
+            pair.1.frame = CGRect(x: left, y: y + (line - pair.1.lineHeight) / 2, width: bounds.width - left, height: pair.1.lineHeight)
+        }
+        let top = 2 * (line + 2) + 8, area = bounds.height - top
+        let gap: CGFloat = 6, w = (bounds.width - 6 * gap) / 7
+        for (index, bar) in bars.enumerated() {
+            let h = max(area * shares[index], 3)
+            bar.frame = pixelRect(CGRect(x: CGFloat(index) * (w + gap), y: bounds.height - h, width: w, height: h))
+        }
     }
 }
 

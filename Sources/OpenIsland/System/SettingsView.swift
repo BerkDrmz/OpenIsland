@@ -122,7 +122,7 @@ private struct GeneralSettings: View {
                 Toggle("Son pencereyi kırmızı düğmeden kapatınca uygulamadan çık", isOn: $preferences.quitOnLastWindowClose)
                 Text("Erişilebilirlik izni gerekir. Diğer açık pencereler ve kaydetme uyarıları korunur; Finder kapanmaz.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Klavye kısayolu ⌃⌥⌘I ile aç/kapat", isOn: $preferences.globalHotKey)
+                Toggle("Klavye kısayolu\(preferences.shortcuts[.toggle].map { " " + $0.displayText } ?? "") ile aç/kapat", isOn: $preferences.globalHotKey)
                 Toggle("Oturum açılışında başlat", isOn: $preferences.launchAtLogin)
                     .disabled(!AppPaths.isRunningAsBundle)
                 if preferences.launchAtLoginStatus == .requiresApproval {
@@ -135,7 +135,7 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Sistem")
             } footer: {
-                Text("Demo modunda ada kendiliğinden kapanmaz, duraklatılan müzik kanatta kalır ve tam ekranda da görünür. Adayı kapatmak için ona sağ tıkla veya ⌃⌥⌘I kısayolunu kullan; demo modu da aynı menüden açılıp kapanır. Saklanmaz: uygulama yeniden açılınca kapalı başlar.")
+                Text("Demo modunda ada kendiliğinden kapanmaz, duraklatılan müzik kanatta kalır ve tam ekranda da görünür. Adayı kapatmak için ona sağ tıkla veya klavye kısayolunu kullan; demo modu da aynı menüden açılıp kapanır. Saklanmaz: uygulama yeniden açılınca kapalı başlar.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

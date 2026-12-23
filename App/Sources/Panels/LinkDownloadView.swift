@@ -270,6 +270,8 @@ final class PillButton: PlainButton {
     private let icon: SymbolView?
     private let label: TextLabel?
     private var selected = false
+    var cornerRadius: CGFloat = 6 { didSet { background.layer?.cornerRadius = cornerRadius } }
+    var symbolColor: NSColor = Palette.primary { didSet { icon?.contentTintColor = symbolColor } }
 
     init(_ title: String?, symbol: String? = nil, emphasized: Bool = false, action: @escaping () -> Void) {
         icon = symbol.map { SymbolView($0, size: 10, weight: .medium, color: Palette.primary) }

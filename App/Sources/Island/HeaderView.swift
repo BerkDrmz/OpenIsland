@@ -1,38 +1,25 @@
 import AppKit
 import IslandCore
 
-/// Genişletilmiş adanın başlık satırı: solda Medya, Nook, Raf, Pano, Mikser; sağda Odak, Notlar, Ayna, Sistem ve iğne.
-/// Kapalı modüllerin sekmesi gösterilmez. Dar gövdelerde satır `headerRowShift` kadar kayar: düğmelerin yerleşimi
-/// (odak, erişilebilirlik, isabet) tek adımda geçer, görünen etiketler aynı yayla kayar (K8 ile aynı davranış).
+/// Açık adanın başlık satırı: çentiğin solunda açık sekmenin adı, sağında iğne. Gövde genişliği sekmeyle değişince ikisi de
+/// kenarlarla aynı yayla kayar (katman kayması; kare başına görünüm işi yok).
 @MainActor
 final class HeaderView: FlippedView {
     private let model: IslandViewModel
-    private let environment: AppEnvironment
-    private var buttons: [ExpandedTab: TabButtonView] = [:]
+    private let title = TextLabel("", font: NSFont.systemFont(ofSize: 13, weight: .semibold))
+    private let titleHost = FlippedView()
+    private let pinHost = FlippedView()
     private let pin: IconButtonView
-    /// Seçim kapsülü başlığın kendi katmanında, düğme katmanlarının altında düz bir katmandır (`RoundedView` ile aynı
-    /// özellikler: sürekli köşe eğrisi, görünüşe göre çözülen dolgu). Kapsül yayı Core Animation'da çalışır;
-    /// her kare görünüm geometrisini veya pencerenin izleme alanını yeniden hesaplatmaz.
-    private let capsule = CALayer()
-    private var visibleTabs: [ExpandedTab] = []
-    private var selectedTab: ExpandedTab?
-    /// Görünen kayma (etiketler); yerleşim hedefe tek adımda geçer.
-    private var shift = Spring(0)
-    private lazy var capsuleMotion = NativeCapsuleMotion(layer: capsule)
-    private var lastLayoutTab: ExpandedTab?
-    private var lastRowShift: CGFloat = 0
-    private var lastMotionStyle: MotionStyle?
-    private var lastLayoutStyle: MotionStyle?
-    private lazy var driver = FrameDriver(view: self) { [weak self] dt in
-        guard let self else { return false }
-        self.shift.step(dt)
-        self.applyVisualOffsets()
-        return self.shift.isActive
+    private var targetWidth: CGFloat = 0
+    /// Görünen gövde genişliği: ad sol kenara, iğne sağ kenara bağlıdır.
+    private lazy var bodyWidth = LayerSpring(0) { [weak self] width in
+        guard let self, let left = self.titleHost.layer, let right = self.pinHost.layer else { return [] }
+        let dx = (width - self.targetWidth) / 2
+        return [(left, "sublayerTransform.translation.x", -dx), (right, "sublayerTransform.translation.x", dx)]
     }
 
-    init(model: IslandViewModel, environment: AppEnvironment) {
+    init(model: IslandViewModel) {
         self.model = model
-        self.environment = environment
         pin = IconButtonView(symbol: model.isPinned ? "pin.fill" : "pin",
                              label: model.isPinned ? "Sabitlemeyi kaldır" : "Adayı açık tut", size: 9.5) { [weak model] in
             model?.send(.togglePin)
@@ -40,199 +27,40 @@ final class HeaderView: FlippedView {
         super.init(frame: .zero)
         pin.inHeader = true
         wantsLayer = true
-        capsule.cornerRadius = IslandLayoutEngine.tabButtonSize.width / 2
-        capsule.cornerCurve = .continuous
-        layer?.insertSublayer(capsule, at: 0)
-        rebuildButtons()
-        addSubview(pin)
+        title.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
+        for (host, view) in [(titleHost, title), (pinHost, pin)] as [(FlippedView, NSView)] {
+            host.wantsLayer = true
+            host.addSubview(view)
+            addSubview(host)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    static func centerGap(_ metrics: NotchMetrics) -> CGFloat {
-        metrics.style == .notch ? metrics.notchSize.width : Spacing.m
-    }
-
-    private func rebuildButtons() {
-        let visible = environment.preferences.visibleTabs
-        guard visible != visibleTabs else { return }
-        visibleTabs = visible
-        buttons.values.forEach { $0.removeFromSuperview() }
-        buttons.removeAll()
-        for tab in IslandLayoutEngine.leadingTabOrder + IslandLayoutEngine.trailingTabOrder where visible.contains(tab) {
-            let button = TabButtonView(tab: tab) { [weak model, weak self] in
-                guard let self, tab != self.selectedTab else { return }
-                model?.send(.selectTab(tab))
-            }
-            button.setSelected(tab == selectedTab, spec: nil)
-            buttons[tab] = button
-            addSubview(button)
-        }
-    }
-
     func refresh() {
-        rebuildButtons()
-        let style = AppMotion.effectiveStyle(model.motionStyle)
-        if let lastMotionStyle, lastMotionStyle != style {
-            for button in buttons.values { button.retargetMotion(spec: AppMotion.resize(style: style)) }
-        }
-        lastMotionStyle = style
-        let tab = model.presentation.expandedTab
-        if tab != selectedTab {
-            let previousTab = selectedTab
-            selectedTab = tab
-            // Selection feedback follows the same spring even when the body sizes match.
-            var spec: SpringSpec?
-            if previousTab != nil, tab != nil, window != nil {
-                spec = AppMotion.resize(style: AppMotion.effectiveStyle(model.motionStyle))
-            }
-            for (t, b) in buttons { b.setSelected(t == tab, spec: spec) }
-        }
+        if let tab = model.presentation.expandedTab { title.set(tab.title) }
         pin.setSymbol(model.isPinned ? "pin.fill" : "pin", label: model.isPinned ? "Sabitlemeyi kaldır" : "Adayı açık tut")
     }
 
-    /// Görünmez başlık iskeletinin (dolgu dahil) yerleşim genişliği.
-    func skeletonWidth(bodyWidth: CGFloat) -> CGFloat {
-        let p = placement(bodyWidth: bodyWidth, boxWidth: bodyWidth)
-        return 2 * p.padding + max(bodyWidth - 2 * p.padding, p.leadingRow + p.gap + p.trailingRow)
-    }
-
-    private struct Placement {
-        var boxWidth: CGFloat, shift: CGFloat, padding: CGFloat, gap: CGFloat, leadingRow: CGFloat, trailingRow: CGFloat
-    }
-
-    private func placement(bodyWidth: CGFloat, boxWidth: CGFloat) -> Placement {
+    func layoutRow(bodyWidth width: CGFloat, side: CGFloat, spec: SpringSpec?) {
+        targetWidth = width
         let metrics = model.metrics
-        let padding = IslandLayoutEngine.headerSidePadding(style: metrics.style, size: metrics.expandedSurfaceSize)
-        let tab = IslandLayoutEngine.tabButtonSize.width
-        let spacing = IslandLayoutEngine.tabSpacing
-        let leading = CGFloat(IslandLayoutEngine.leadingTabOrder.filter(visibleTabs.contains).count)
-        let trailing = CGFloat(IslandLayoutEngine.trailingTabOrder.filter(visibleTabs.contains).count)
-        let leadingRow = leading > 0 ? leading * tab + (leading - 1) * spacing : 0
-        let trailingRow = trailing * (tab + spacing) + IconButtonView.diameter(for: 9.5)
-        let gap = Self.centerGap(metrics)
-        func shift(_ width: CGFloat) -> CGFloat? {
-            IslandLayoutEngine.headerRowShift(bodyWidth: width, sidePadding: padding, centerGap: gap,
-                                              leadingRowWidth: leadingRow, trailingRowWidth: trailingRow, scale: metrics.scale)
-        }
-        if let bodyShift = shift(bodyWidth), shift(boxWidth) == 0 {
-            return Placement(boxWidth: boxWidth, shift: bodyShift, padding: padding, gap: gap, leadingRow: leadingRow, trailingRow: trailingRow)
-        }
-        return Placement(boxWidth: bodyWidth, shift: 0, padding: padding, gap: gap, leadingRow: leadingRow, trailingRow: trailingRow)
-    }
-
-    private var layoutPositions: [ExpandedTab: CGFloat] = [:]
-    private var pinX: CGFloat = 0
-
-    func layoutRow(tab: ExpandedTab, frameWidth: CGFloat) {
-        let metrics = model.metrics
-        let layout = IslandLayoutEngine.layout(for: .expanded(tab), metrics: metrics)
-        let p = placement(bodyWidth: layout.size.width, boxWidth: frameWidth)
-        let rowShift = stableRowShift(frameWidth: frameWidth)
-        let boxX = (frameWidth - p.boxWidth) / 2 + rowShift
-        let inner = p.boxWidth - 2 * p.padding
-        let half = (inner - p.gap) / 2
-        let size = IslandLayoutEngine.tabButtonSize
-        let y = (bounds.height - size.height) / 2
-        var x = boxX + p.padding + half - p.leadingRow
-        for t in IslandLayoutEngine.leadingTabOrder where visibleTabs.contains(t) {
-            layoutPositions[t] = x
-            x += size.width + IslandLayoutEngine.tabSpacing
-        }
-        x = boxX + p.padding + half + p.gap
-        for t in IslandLayoutEngine.trailingTabOrder where visibleTabs.contains(t) {
-            layoutPositions[t] = x
-            x += size.width + IslandLayoutEngine.tabSpacing
-        }
-        pinX = x
-        // Yerleşim (isabet, odak, AX) hedefe tek adımda; görünen kayma ve kapsül yeniden boyutlama yayıyla.
-        let style = AppMotion.effectiveStyle(model.motionStyle)
-        let tabChanged = lastLayoutTab != nil && lastLayoutTab != tab
-        let animate = tabChanged && window != nil
-        let newShift = rowShift
-        if animate, newShift != lastRowShift {
-            // Yalnız kayma gerçekten değişince: etiketler eski görünür konumdan yeni yerleşime kayar. (Önceden yeni kayma
-            // yayın hedefiyle (0) karşılaştırılıyordu; sıfırdan farklı kaymada satır her geçişte sıçrayıp geri kayıyordu.)
-            shift.rebase(to: shift.value + lastRowShift - newShift)
-            shift.animate(to: 0, spec: AppMotion.resize(style: style))
-        }
-        lastRowShift = newShift
-        lastLayoutTab = tab
-        for (t, button) in buttons {
-            guard let bx = layoutPositions[t] else { continue }
-            button.frame = pixelRect(CGRect(x: bx, y: y, width: size.width, height: size.height))
-        }
+        let left = (bounds.width - width) / 2 + side, right = (bounds.width + width) / 2 - side
+        let gap = metrics.style == .notch ? metrics.notchSize.width : Spacing.m
+        let wing = max((width - gap) / 2 - side - Spacing.xs, 0)
+        let h = title.lineHeight
+        titleHost.frame = pixelRect(CGRect(x: left, y: (bounds.height - h) / 2, width: wing, height: h))
+        title.frame = titleHost.bounds
+        // Tıklama alanı simgeden geniş: 28 pt.
         let d = IconButtonView.diameter(for: 9.5)
-        pin.setLayoutFrame(CGRect(x: pinX, y: (bounds.height - d) / 2, width: d, height: d))
-        // Every real selection retargets from the current visible spring state.
-        if let sx = layoutPositions[tab] {
-            ensureCapsuleLayer()
-            let styleChanged = lastLayoutStyle != nil && lastLayoutStyle != style
-            let spec = animate || styleChanged ? AppMotion.resize(style: style) : nil
-            capsuleMotion.move(to: pixelRect(CGRect(x: sx, y: y, width: size.width, height: size.height)), spec: spec)
-        }
-        lastLayoutStyle = style
-        applyVisualOffsets()
-        if shift.isActive { driver.start() }
-    }
-
-    /// Satır kayması bütün sekmelerde aynı (kullanıcı isteği; SwiftUI'den bilinçli fark): görünen sekmeler arasındaki en
-    /// dar gövdenin kayması. SwiftUI'de kayma sekmenin gövde genişliğine göre değişir; dar gövdeli (kompakt) adada her
-    /// geçişte bütün simge satırı birkaç punto sağa sola kayıyordu, hızlı geçişte titreme olarak görünüyordu. En dar
-    /// gövdeye sığan satır daha genişlerine de sığar; simgeler hiçbir geçişte yer değiştirmez.
-    private var stableShiftKey: (metrics: NotchMetrics, tabs: [ExpandedTab], width: CGFloat)?
-    private var stableShift: CGFloat = 0
-
-    private func stableRowShift(frameWidth: CGFloat) -> CGFloat {
-        let metrics = model.metrics
-        if let key = stableShiftKey, key.metrics == metrics, key.tabs == visibleTabs, key.width == frameWidth { return stableShift }
-        let narrowest = visibleTabs.min { IslandLayoutEngine.layout(for: .expanded($0), metrics: metrics).size.width
-            < IslandLayoutEngine.layout(for: .expanded($1), metrics: metrics).size.width }
-        let width = narrowest.map { IslandLayoutEngine.layout(for: .expanded($0), metrics: metrics).size.width } ?? frameWidth
-        stableShift = placement(bodyWidth: width, boxWidth: frameWidth).shift
-        stableShiftKey = (metrics, visibleTabs, frameWidth)
-        return stableShift
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if FrameDriver.isLogging {
-            FrameDriver.note("header window=\(window != nil) capsule attached=\(capsule.superlayer === layer) first=\(layer?.sublayers?.first === capsule) color=\(capsule.backgroundColor != nil)")
-        }
-    }
-
-    private func ensureCapsuleLayer() {
-        // Düğmeler yeniden kurulduğunda da en altta kalsın.
-        if layer?.sublayers?.first !== capsule {
-            if FrameDriver.isLogging {
-                FrameDriver.note("capsule reinsert attached=\(capsule.superlayer === layer) index=\(layer?.sublayers?.firstIndex(where: { $0 === capsule }) ?? -1)")
-            }
-            layer?.insertSublayer(capsule, at: 0)
-        }
-        if let scale = window?.backingScaleFactor, capsule.contentsScale != scale { capsule.contentsScale = scale }
-    }
-
-    override func updateLayer() {
-        // Dinamik renk (Kontrastı Artır) görünümün görünüşüyle çözülür; görünüş değişince AppKit yeniden çağırır.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        effectiveAppearance.performAsCurrentDrawingAppearance { capsule.backgroundColor = Palette.fillHover.cgColor }
-        CATransaction.commit()
-    }
-
-    private func applyVisualOffsets() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let dx = shift.value
-        for button in buttons.values { button.labelOffset = dx }
-        pin.labelOffset = dx
-        capsuleMotion.setVisualOffset(dx)
-        CATransaction.commit()
+        pinHost.frame = pixelRect(CGRect(x: right - d, y: (bounds.height - d) / 2, width: d, height: d))
+        pin.setLayoutFrame(CGRect(x: 0, y: 0, width: d, height: d))
+        if bodyWidth.target != width || spec == nil { bodyWidth.animate(to: width, spec: spec) }
     }
 }
 
-/// Sekme düğmesi: 14 × 24 pt, 12 pt yarı kalın sembol. Seçili beyaz; değil: üçüncül ton (tek katmanlı sembollerde
+/// Sekme düğmesi: yaklaşık 37 × 28 pt, 13 pt sembol. Seçili beyaz; değil: üçüncül ton (tek katmanlı sembollerde
 /// katman opaklığı, alt yolları üst üste binen Pano/Mikser'de renk alfası — TabIconTintCheck ile aynı karar).
 final class TabButtonView: FlippedView {
     let tab: ExpandedTab
@@ -269,14 +97,14 @@ final class TabButtonView: FlippedView {
         return self.colorAmount.isActive
     }
     private var unselectedAlpha: CGFloat { Palette.increasedContrast ? 0.7 : 0.48 }
-    /// Görünen kayma; sembolün çerçevesi değişmez (`SymbolView.setVisualOffset`). Doğrudan uygulanır: `needsLayout`
-    /// her karede pencerenin bütün görünüm ağacını taratıyordu.
-    var labelOffset: CGFloat = 0 { didSet { if labelOffset != oldValue { icon.setVisualOffset(labelOffset) } } }
+    /// Kapsülün yüksekliği; altındaki pay yalnız tıklama alanıdır (gövdenin alt kenarına kadar).
+    var contentHeight: CGFloat = IslandLayoutEngine.TabStrip.buttonHeight { didSet { if contentHeight != oldValue { needsLayout = true } } }
+    private var contentRect: CGRect { CGRect(x: 0, y: 0, width: bounds.width, height: min(contentHeight, bounds.height)) }
 
     init(tab: ExpandedTab, action: @escaping () -> Void) {
         self.tab = tab
         self.action = action
-        icon = SymbolView(tab.symbolName, size: 12, weight: .semibold)
+        icon = SymbolView(tab.stripSymbolName, size: 13, weight: .medium)
         super.init(frame: .zero)
         wantsLayer = true
         icon.wantsLayer = true
@@ -316,10 +144,8 @@ final class TabButtonView: FlippedView {
     override func layout() { super.layout(); layoutIcon() }
 
     private func layoutIcon() {
-        // Kaydırma ofseti canlandırılır; SwiftUI'deki gibi yalnız taban konum piksele oturur.
-        let frame = icon.drawingFrame(centeredIn: bounds, halfPixelUp: true)
+        let frame = icon.drawingFrame(centeredIn: contentRect)
         if icon.frame != frame { icon.frame = frame }
-        icon.setVisualOffset(labelOffset)
     }
 
     override func mouseDown(with event: NSEvent) {}
@@ -335,8 +161,11 @@ final class TabButtonView: FlippedView {
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " " { action() } else { super.keyDown(with: event) }
     }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: bounds.width / 2, yRadius: bounds.width / 2).fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        let r = IslandLayoutEngine.TabStrip.cornerRadius
+        NSBezierPath(roundedRect: contentRect, xRadius: r, yRadius: r).fill()
+    }
+    override var focusRingMaskBounds: NSRect { contentRect }
 }
 
 /// Ada içindeki yuvarlak ikon düğmesi (SwiftUI `IslandIconButton`): hover'da dolgu ve 1,06 ölçek.
@@ -557,4 +386,19 @@ final class BannerHostView: FlippedView {
 extension ExpandedTab {
     /// `ExpandedTab.symbol` (UI/ExpandedIslandView.swift) ile aynı.
     var symbolName: String { symbol }
+
+    /// Alt şeritte çizgisel simgeler: seçili olan renkle ve kapsülle ayrılır.
+    var stripSymbolName: String {
+        switch self {
+        case .media: "music.note"
+        case .nook: "square.grid.2x2"
+        case .shelf: "tray"
+        case .clipboard: "list.clipboard"
+        case .mixer: "slider.horizontal.3"
+        case .focus: "timer"
+        case .notes: "note.text"
+        case .mirror: "person.crop.circle"
+        case .system: "cpu"
+        }
+    }
 }

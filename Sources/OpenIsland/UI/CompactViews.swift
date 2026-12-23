@@ -60,6 +60,11 @@ struct CompactActivityView: View {
             TimeProgressView(style: .ring(lineWidth: 2.5), timing: timer.progressTiming, tint: NSColor(FocusTimer.tint))
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
+        case .meeting:
+            Image(systemName: "calendar")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.red)
+                .accessibilityHidden(true)
         case .shelf:
             Image(systemName: "tray.full.fill")
                 .font(.system(size: 13, weight: .semibold))
@@ -81,6 +86,11 @@ struct CompactActivityView: View {
                 .accessibilityLabel("\(transfers.primaryName ?? "Aktarım"), yüzde \(Int(transfers.fraction * 100))")
         case .timer:
             CountdownLabel(timer: environment.focusTimer, font: IslandType.numeric)
+        case .meeting:
+            Text(environment.calendar.approaching?.start.formatted(date: .omitted, time: .shortened) ?? "")
+                .font(IslandType.numeric)
+                .foregroundStyle(Color.red)
+                .accessibilityLabel(environment.calendar.approaching?.title ?? "Toplantı")
         case .shelf:
             Text("\(environment.shelf.items.count)")
                 .font(IslandType.numeric)

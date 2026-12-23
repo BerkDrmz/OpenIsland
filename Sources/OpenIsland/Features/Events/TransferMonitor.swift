@@ -8,6 +8,8 @@ import IslandCore
 final class TransferMonitor {
     private struct Transfer {
         let name: String
+        /// İnen dosyanın son hâli (geçici uzantısı atılmış).
+        let destination: URL?
         let progress: Progress
         var fraction: Double
         let relay: TransferUpdateRelay
@@ -18,7 +20,7 @@ final class TransferMonitor {
     private(set) var primaryName: String?
     private(set) var isActive = false
     @ObservationIgnored var onActiveChange: ((Bool) -> Void)?
-    @ObservationIgnored var onFinished: ((String) -> Void)?
+    @ObservationIgnored var onFinished: ((_ name: String, _ file: URL?) -> Void)?
     @ObservationIgnored var onEnded: ((String, TransferOutcome) -> Void)?
     @ObservationIgnored private var transfers: [UUID: Transfer] = [:]
     @ObservationIgnored private var subscribers: [Any] = []
@@ -73,7 +75,7 @@ final class TransferMonitor {
         }
         // A remote NSProgress proxy can expose fileURL only after its userInfo has been fetched.
         let url = progress.userInfo[.fileURLKey] as? URL ?? progress.fileURL
-        transfers[id] = Transfer(name: Self.displayName(for: url), progress: progress,
+        transfers[id] = Transfer(name: Self.displayName(for: url), destination: url.map(Self.destination), progress: progress,
                                  fraction: Self.safeFraction(progress.fractionCompleted), relay: relay, observations: [])
         let observations = [
             progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in relay.receive(progress) },
@@ -106,7 +108,7 @@ final class TransferMonitor {
         // Clear active state first; a completed notice must not be suppressed by the transfer's priority.
         publish()
         guard isMonitoring else { return }
-        if outcome == .completed { onFinished?(transfer.name) }
+        if outcome == .completed { onFinished?(transfer.name, transfer.destination) }
         else { onEnded?(transfer.name, outcome) }
     }
 
@@ -122,6 +124,10 @@ final class TransferMonitor {
 
     nonisolated private static func safeFraction(_ fraction: Double) -> Double {
         fraction.isFinite ? min(max(fraction, 0), 1) : 0
+    }
+
+    private static func destination(for url: URL) -> URL {
+        ["download", "crdownload", "part", "appdownload"].contains(url.pathExtension.lowercased()) ? url.deletingPathExtension() : url
     }
 
     private static func displayName(for url: URL?) -> String {

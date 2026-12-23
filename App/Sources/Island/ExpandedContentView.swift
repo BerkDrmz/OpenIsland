@@ -1,7 +1,7 @@
 import AppKit
 import IslandCore
 
-/// Genişletilmiş ada (SwiftUI `ExpandedIslandView`): çentiğin iki yanında sekmeler + sekme içeriği.
+/// Genişletilmiş ada: çentiğin solunda sekme adı, sağında iğne; ortada sekme içeriği; altta sekme şeridi.
 ///
 /// Paneller sekme başına bir kez kurulur ve aynı açık oturum boyunca pencerede kalır; seçili olmayan panel gizlenir.
 /// SwiftUI'deki `onAppear/onDisappear` anlamı panelin kendi `didShow/didHide` çağrılarıyla korunur (örnekleme,
@@ -19,6 +19,9 @@ final class ExpandedContentView: FlippedView, IslandContentView {
     private let model: IslandViewModel
     private let environment: AppEnvironment
     private let header: HeaderView
+    private let strip: TabStripView
+    /// Son yerleşimin gövdesi: açık ada yeniden boyutlanınca başlık ve şerit yüzeyle aynı yayla taşınır.
+    private var lastBody: CGSize?
     private var panels: [ExpandedTab: PanelContainer] = [:]
     private var activeTab: ExpandedTab?
     private let banner: BannerHostView
@@ -36,10 +39,12 @@ final class ExpandedContentView: FlippedView, IslandContentView {
         self.model = model
         self.environment = environment
         isDormant = dormant
-        header = HeaderView(model: model, environment: environment)
+        header = HeaderView(model: model)
+        strip = TabStripView(model: model, environment: environment)
         banner = BannerHostView(model: model)
         super.init(frame: .zero)
         addSubview(header)
+        addSubview(strip)
         addSubview(banner)
         setAccessibilityElement(false)
         preparedObserver = NotificationCenter.default.addObserver(forName: Self.panelPreparedContent, object: nil, queue: .main) { [weak self] note in
@@ -150,6 +155,7 @@ final class ExpandedContentView: FlippedView, IslandContentView {
     /// Uyku halinde kurulum: başlık ve son sekmenin paneli yerleşir; panel görünür ama çalışmaz.
     private func prepare(_ tab: ExpandedTab) {
         header.refresh()
+        strip.refresh()
         activeTab = tab
         let container = PanelContainer(panel: PanelFactory.make(tab, model: model, environment: environment))
         panels[tab] = container
@@ -190,7 +196,9 @@ final class ExpandedContentView: FlippedView, IslandContentView {
 
     private func refresh(animateTabChange: Bool) {
         header.refresh()
+        strip.refresh()
         banner.refresh()
+        if !animateTabChange { lastBody = nil } // açılış: yeni yerleşim anında, hareket yüzeyindir
         if let tab = model.presentation.expandedTab, tab != activeTab {
             select(tab, animateTabChange: animateTabChange)
         }
@@ -237,23 +245,28 @@ final class ExpandedContentView: FlippedView, IslandContentView {
         let metrics = model.metrics
         guard let tab = activeTab else { return }
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: metrics.notchSize.height)
-        header.layoutRow(tab: tab, frameWidth: bounds.width)
-        if let container = panels[tab] { layoutPanel(container, tab: tab) }
         let layout = IslandLayoutEngine.layout(for: .expanded(tab), metrics: metrics)
+        let side = IslandLayoutEngine.contentSideInset(for: layout, style: metrics.style, size: metrics.expandedSurfaceSize)
+        let animates = lastBody != nil && !isDormant && window != nil && model.presentation.isExpanded
+        let spec = animates ? AppMotion.resize(style: AppMotion.effectiveStyle(model.motionStyle)) : nil
+        lastBody = isDormant ? nil : layout.size
+        header.layoutRow(bodyWidth: layout.size.width, side: side, spec: spec)
+        let bottom = IslandLayoutEngine.expandedBottomInset(for: metrics)
+        strip.layoutStrip(tab: tab, y: layout.size.height - bottom - IslandLayoutEngine.TabStrip.buttonHeight,
+                          width: bounds.width, below: bottom, spec: spec)
+        if let container = panels[tab] { layoutPanel(container, tab: tab) }
         let bodyX = (bounds.width - layout.size.width) / 2
-        banner.frame = CGRect(x: bodyX, y: 0, width: layout.size.width, height: layout.size.height - Spacing.s)
+        banner.frame = CGRect(x: bodyX, y: 0, width: layout.size.width, height: layout.size.height - metrics.tabStripHeight - Spacing.s)
     }
 
-    /// İçerik dikdörtgeni özgün iç yığınla aynı: genişlik gövde ile görünmez başlık iskeletinin büyüğü.
     private func layoutPanel(_ container: PanelContainer, tab: ExpandedTab) {
         guard !container.isFadingOut else { return } // sönen panel kendi dikdörtgeninde donar
         let metrics = model.metrics
         let layout = IslandLayoutEngine.layout(for: .expanded(tab), metrics: metrics)
         let side = IslandLayoutEngine.contentSideInset(for: layout, style: metrics.style, size: metrics.expandedSurfaceSize)
-        let stackWidth = max(layout.size.width, header.skeletonWidth(bodyWidth: layout.size.width))
         let top = metrics.notchSize.height + IslandLayoutEngine.headerGap
-        let rect = CGRect(x: (bounds.width - stackWidth) / 2 + side, y: top, width: stackWidth - 2 * side,
-                          height: layout.size.height - top - IslandLayoutEngine.expandedBottomInset(for: metrics))
+        let rect = CGRect(x: (bounds.width - layout.size.width) / 2 + side, y: top, width: layout.size.width - 2 * side,
+                          height: layout.size.height - top - metrics.tabStripHeight - IslandLayoutEngine.expandedBottomInset(for: metrics))
         if container.frame != rect { container.setFrameAligned(rect) }
     }
 }
@@ -400,8 +413,8 @@ enum PanelFactory {
         case .media: MediaPanelView(media: environment.media, model: model)
         case .nook: NookPanelView(environment: environment, model: model)
         case .shelf: ShelfPanelView(shelf: environment.shelf)
-        case .clipboard: ClipboardPanelView(history: environment.clipboard, downloader: environment.linkDownloader)
-        case .focus: FocusPanelView(timer: environment.focusTimer, haptics: { environment.preferences.hapticsEnabled })
+        case .clipboard: ClipboardPanelView(history: environment.clipboard, downloader: environment.linkDownloader, preferences: environment.preferences)
+        case .focus: FocusPanelView(timer: environment.focusTimer, history: environment.focusHistory, haptics: { environment.preferences.hapticsEnabled })
         case .notes: NotesPanelView(notes: environment.notes, launcher: environment.launcher)
         case .mirror: MirrorPanelView(mirror: environment.mirror)
         case .mixer: MixerPanelView(mixer: environment.audioMixer, settings: { environment.openSettings() })

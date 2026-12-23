@@ -8,11 +8,15 @@ enum IslandContentFactory {
     static func make(_ key: ContentKey, model: IslandViewModel, environment: AppEnvironment) -> IslandContentView? {
         switch key {
         case .none: nil
+        case .light(let activity): NotchLightView(activity: activity, model: model, environment: environment)
         case .compact(let activity): CompactContentView(activity: activity, model: model, environment: environment)
         case .hud: HUDContentView(model: model)
         case .unlocked: UnlockContentView(model: model)
         case .audio: AudioNoticeContentView(model: model)
-        case .notice(let notice): NoticeContentView(notice: notice, model: model)
+        case .notice(let notice):
+            if model.metrics.showsNoticeActions, notice.hasActions {
+                ActionNoticeContentView(notice: notice, model: model, environment: environment)
+            } else { NoticeContentView(notice: notice, model: model) }
         case .dropTarget: DropZoneContentView(model: model)
         case .expanded: ExpandedContentView(model: model, environment: environment)
         }
@@ -60,6 +64,10 @@ final class CompactContentView: FlippedView, IslandContentView {
             leading = TimeProgressLayerView(style: .ring(lineWidth: 2.5))
             trailing = value
             countdown = CountdownTicker { [weak self] in self?.refresh() }
+        case .meeting:
+            leading = SymbolView("calendar", size: 13, weight: .semibold, color: .systemRed)
+            value.textColor = .systemRed
+            trailing = value
         case .shelf:
             leading = SymbolView("tray.full.fill", size: 13, weight: .semibold)
             trailing = value
@@ -96,6 +104,10 @@ final class CompactContentView: FlippedView, IslandContentView {
             value.textColor = NSColor(FocusTimer.tint)
             setAccessibilityLabel("\(FocusTimer.title), kalan \(remaining.clockString)")
             countdown?.set(running: timer.isRunning)
+        case .meeting:
+            let event = environment.calendar.approaching
+            value.set(event?.start.formatted(date: .omitted, time: .shortened) ?? "")
+            setAccessibilityLabel(event.map { "\($0.title), saat \(value.stringValue)" } ?? "Toplantı")
         case .shelf:
             let count = environment.shelf.items.count
             value.set("\(count)")

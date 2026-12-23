@@ -85,7 +85,8 @@ final class MediaLayersView: FlippedView {
 
     /// Yeni sunuma göre yuvaları hedefler. `spec` nil ise yalnız görünürlük/veri güncellenir.
     func retarget(presentation: IslandPresentation, metrics: NotchMetrics, spec: SpringSpec?, style: MotionStyle? = nil,
-                  at time: CFTimeInterval = CACurrentMediaTime(), closingFrom: IslandPresentation? = nil) {
+                  at time: CFTimeInterval = CACurrentMediaTime(), closingFrom: IslandPresentation? = nil,
+                  openingFrom openingWidth: CGFloat? = nil) {
         _ = advance(to: time)
         if spec != nil || self.metrics != metrics || self.presentation != presentation { cancelCoverMotion() }
         self.presentation = presentation
@@ -95,10 +96,13 @@ final class MediaLayersView: FlippedView {
         let artSlot = hasMedia ? IslandLayoutEngine.artworkSlot(for: presentation, metrics: metrics) : nil
         let waveSlot = hasMedia ? IslandLayoutEngine.waveformSlot(for: presentation, metrics: metrics) : nil
         let departure = closingFrom.flatMap { MediaCloseDeparture(from: $0, metrics: metrics) }
+        // Çentik ışığında kapalı adanın kapağı yoktur: açılırken kenarla sürüklenip başlığın üstünden geçmek yerine
+        // son yerinde belirir (yuvanın kayması gövdenin yarı genişlemesini tam karşılar).
+        let widening = openingWidth.map { ($0 - IslandLayoutEngine.layout(for: presentation, metrics: metrics).size.width) / 2 } ?? 0
         artworkItem.retarget(rect: artSlot?.rect, radius: artSlot?.cornerRadius ?? 0, spec: spec, style: self.style,
-                            departure: departure.map { ($0.artwork.rect, $0.artwork.cornerRadius) })
+                            departure: departure.map { ($0.artwork.rect, $0.artwork.cornerRadius) }, enteringOffset: widening)
         waveformItem.retarget(rect: waveSlot, radius: 0, spec: spec, style: self.style,
-                             departure: departure.map { ($0.waveform, 0) })
+                             departure: departure.map { ($0.waveform, 0) }, enteringOffset: widening)
         artwork.shadowOpacity = presentation.isExpanded ? 0.3 : 0
         refreshMedia()
         if !artworkItem.hasSlot || artwork.image == nil { cancelCoverMotion() }
@@ -205,7 +209,7 @@ struct SlotItem {
     }
 
     mutating func retarget(rect: CGRect?, radius: CGFloat, spec: SpringSpec?, style: MotionStyle,
-                           departure: (rect: CGRect, radius: CGFloat)? = nil) {
+                           departure: (rect: CGRect, radius: CGFloat)? = nil, enteringOffset: CGFloat = 0) {
         guard let rect else {
             if hasSlot {
                 hasSlot = false
@@ -228,6 +232,10 @@ struct SlotItem {
                 progress.set(0)
                 progress.animate(to: 1, spec: AppMotion.contentIn(style))
                 hasSlot = true
+                if enteringOffset != 0, let spec {
+                    x.set(rect.minX + enteringOffset)
+                    x.animate(to: rect.minX, spec: spec)
+                }
                 return
             }
         }

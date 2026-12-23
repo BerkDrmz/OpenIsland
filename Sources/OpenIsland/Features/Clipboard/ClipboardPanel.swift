@@ -30,7 +30,7 @@ struct ClipboardPanel: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 4) {
                         ForEach(history.items) { item in
-                            ClipRow(item: item) { history.copy(item) } onDelete: { history.remove(item) } onCopyCleanLink: { link in
+                            ClipRow(item: item, thumbnail: history.thumbnail(for:)) { history.copy(item) } onTogglePin: { history.togglePin(item) } onDelete: { history.remove(item) } onCopyCleanLink: { link in
                                 history.copy(ClipItem(content: .text(link), date: Date(), sourceApp: item.sourceApp))
                             }
                         }
@@ -106,7 +106,9 @@ private struct ColorColumn: View {
 
 private struct ClipRow: View {
     let item: ClipItem
+    let thumbnail: (ClipImage) -> NSImage?
     let onCopy: () -> Void
+    let onTogglePin: () -> Void
     let onDelete: () -> Void
     let onCopyCleanLink: (String) -> Void
     @State private var isHovering = false
@@ -149,6 +151,7 @@ private struct ClipRow: View {
             if let link = cleanedLink {
                 Button("Takipsiz bağlantıyı kopyala") { copyCleanLink(link) }
             }
+            Button(item.isPinned ? "Sabitlemeyi kaldır" : "Sabitle", action: onTogglePin)
             Button("Geçmişten sil", role: .destructive, action: onDelete)
         }
         .onTapGesture(perform: copy)
@@ -186,31 +189,18 @@ private struct ClipRow: View {
                 .accessibilityLabel(trimmed)
                 .font(IslandType.body)
                 .lineLimit(1)
-        case .image(let data):
+        case .image(let picture):
             HStack(spacing: 8) {
-                if let image = ClipThumbnailCache.image(for: item, data: data) {
+                if let image = thumbnail(picture) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: 30, height: 20).clipShape(RoundedRectangle(cornerRadius: 4))
                 }
-                Text("Görsel").font(IslandType.body)
+                Text(picture.title).font(IslandType.body)
             }
         case .files(let urls):
             Label(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) dosya", systemImage: "doc")
                 .font(IslandType.body)
                 .lineLimit(1)
         }
-    }
-}
-
-@MainActor
-private enum ClipThumbnailCache {
-    private static let cache = NSCache<NSUUID, NSImage>()
-
-    static func image(for item: ClipItem, data: Data) -> NSImage? {
-        let key = item.id as NSUUID
-        if let cached = cache.object(forKey: key) { return cached }
-        guard let image = NSImage(data: data) else { return nil }
-        cache.setObject(image, forKey: key)
-        return image
     }
 }

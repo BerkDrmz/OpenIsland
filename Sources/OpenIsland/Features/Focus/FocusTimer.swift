@@ -34,9 +34,15 @@ final class FocusTimer {
     /// Süre dolduğunda adada gösterilecek başlık.
     @ObservationIgnored var onFinished: ((String) -> Void)?
     @ObservationIgnored private var completionTask: Task<Void, Never>?
+    @ObservationIgnored private let history: FocusHistoryStore?
+    /// Sürmekte olan çalışma parçasının başlangıcı; parça bitince geçmişe eklenir.
+    @ObservationIgnored private var segmentStart: Date?
+    /// Çalışan süre bir uzatma mı (bitince yeni oturum sayılmaz)?
+    @ObservationIgnored private var isExtension = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, history: FocusHistoryStore? = nil) {
         self.defaults = defaults
+        self.history = history
         if let value = defaults.object(forKey: Self.minutesKey) as? Double, value.isFinite {
             minutes = Double(Self.clamp(Int(value.rounded())))
         } else {
@@ -109,6 +115,14 @@ final class FocusTimer {
         setRunState(.paused(remaining: remaining(at: Date())))
     }
 
+    /// Süre dolduktan sonra "5 dk daha": aynı oturumun devamı; geçmişte yeni oturum sayılmaz.
+    func extend(byMinutes extra: Int) {
+        guard runState == .idle else { return }
+        setRunState(.running(end: Date().addingTimeInterval(TimeInterval(extra) * 60)))
+        isExtension = true
+        reconcileDeadline()
+    }
+
     func toggle() { isRunning ? pause() : start() }
 
     func reset() {
@@ -120,12 +134,23 @@ final class FocusTimer {
 
     private func setRunState(_ state: RunState) {
         let wasRunning = isRunning
+        let now = Date()
+        if case .running(let end) = runState { recordSegment(until: min(now, end), completed: now >= end && !isExtension) }
         runState = state
+        if case .idle = state { isExtension = false }
+        segmentStart = isRunning ? now : nil
         persistSession()
         if wasRunning != isRunning {
             if !isRunning { isWingHidden = false }
             onRunningChange?(isRunning)
         }
+    }
+
+    private func recordSegment(until end: Date, completed: Bool) {
+        guard let segmentStart else { return }
+        // Saat elle değiştirilse de bir parça oturum süresini aşamaz.
+        history?.record(from: max(segmentStart, end.addingTimeInterval(-duration)), to: end, completed: completed)
+        self.segmentStart = nil
     }
 
     // MARK: - Oturumun saklanması
@@ -137,11 +162,14 @@ final class FocusTimer {
         static let end = "focusTimer.session.end"
         static let remaining = "focusTimer.session.remaining"
         static let completed = "focusTimer.session.completed"
+        static let segmentStart = "focusTimer.session.segmentStart"
     }
 
     /// Her durum değişiminde (başlat, duraklat, sıfırla, süre doldu) çağrılır; saniye başına yazma yok.
     private func persistSession() {
         defaults.removeObject(forKey: SessionKey.phase)
+        if let segmentStart { defaults.set(segmentStart.timeIntervalSince1970, forKey: SessionKey.segmentStart) }
+        else { defaults.removeObject(forKey: SessionKey.segmentStart) }
         switch runState {
         case .idle:
             defaults.set("idle", forKey: SessionKey.state)
@@ -167,6 +195,7 @@ final class FocusTimer {
             return
         }
         let end = (defaults.object(forKey: SessionKey.end) as? Double).map(Date.init(timeIntervalSince1970:))
+        segmentStart = (defaults.object(forKey: SessionKey.segmentStart) as? Double).map(Date.init(timeIntervalSince1970:))
         let restored = FocusSessionRestore.resolve(
             state: defaults.string(forKey: SessionKey.state), end: end,
             remaining: defaults.object(forKey: SessionKey.remaining) as? Double,
@@ -181,6 +210,8 @@ final class FocusTimer {
         case .paused(let remaining):
             runState = .paused(remaining: remaining)
         case .finishedWhileClosed:
+            // Süre uygulama kapalıyken doldu: oturum yine de geçmişte sayılır.
+            if let end { recordSegment(until: end, completed: true) }
             runState = .idle
             persistSession()
         }

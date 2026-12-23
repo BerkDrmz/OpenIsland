@@ -12,6 +12,9 @@ struct TimeProgressView: NSViewRepresentable {
     enum Style: Equatable {
         case bar
         case ring(lineWidth: CGFloat)
+        /// Çentik ışığı: sol üstten aşağı, alt kenar boyunca ve sağdan yukarı tek çizgi. `countsDown`: kalan bölüm
+        /// görünür ve sağ üstten geriye doğru kısalır.
+        case notch(lineWidth: CGFloat, bottomRadius: CGFloat, countsDown: Bool)
     }
 
     struct Timing: Equatable {
@@ -48,6 +51,8 @@ struct TimeProgressView: NSViewRepresentable {
 
 @MainActor
 final class TimeProgressLayerView: NSView {
+    /// Geri sayımda yol ters çizilir ve geçen bölüm baştan silinir: kalan parça sol üstte tutunur.
+    private var keyPath: String { if case .notch(_, _, true) = style { "strokeStart" } else { "strokeEnd" } }
     private static let progressKey = "progress"
     private let style: TimeProgressView.Style
     private let trackLayer = CAShapeLayer()
@@ -104,6 +109,15 @@ final class TimeProgressLayerView: NSView {
             // Saat 12'den saat yönünde (AppKit y-yukarı koordinatında clockwise: true).
             path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
                         startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
+        case let .notch(width, bottomRadius, countsDown):
+            lineWidth = width
+            let box = bounds.insetBy(dx: width / 2, dy: width / 2)
+            let r = max(min(bottomRadius - width / 2, box.height, box.width / 2), 0)
+            let from = countsDown ? box.maxX : box.minX, to = countsDown ? box.minX : box.maxX
+            path.move(to: CGPoint(x: from, y: box.maxY))
+            path.addArc(tangent1End: CGPoint(x: from, y: box.minY), tangent2End: CGPoint(x: box.midX, y: box.minY), radius: r)
+            path.addArc(tangent1End: CGPoint(x: to, y: box.minY), tangent2End: CGPoint(x: to, y: box.maxY), radius: r)
+            path.addLine(to: CGPoint(x: to, y: box.maxY))
         }
         for shapeLayer in [trackLayer, fillLayer] {
             shapeLayer.frame = bounds
@@ -126,16 +140,18 @@ final class TimeProgressLayerView: NSView {
     private func restartAnimation() {
         guard let timing else { return }
         let current = timing.value(at: Date())
-        let displayed = CGFloat(fillLayer.presentation()?.strokeEnd ?? fillLayer.strokeEnd)
+        let countsDown = keyPath == "strokeStart"
+        let shown = fillLayer.presentation() ?? fillLayer
+        let displayed = CGFloat(countsDown ? shown.strokeStart : shown.strokeEnd)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fillLayer.removeAnimation(forKey: Self.progressKey)
-        fillLayer.strokeEnd = current
+        if countsDown { fillLayer.strokeStart = current } else { fillLayer.strokeEnd = current }
         CATransaction.commit()
 
         // Kesikli değerler (ör. indirme yüzdesi) sıçramasın: gösterilen değerden yeni değere yay ile.
         if !timing.isRunning, abs(displayed - current) > 0.001 {
-            let spring = CASpringAnimation(keyPath: "strokeEnd")
+            let spring = CASpringAnimation(keyPath: keyPath)
             spring.fromValue = displayed
             spring.toValue = current
             spring.stiffness = 220
@@ -150,10 +166,15 @@ final class TimeProgressLayerView: NSView {
         switch style {
         case .bar: length = max(bounds.width - bounds.height, 0)
         case .ring(let width): length = .pi * max(min(bounds.width, bounds.height) - width, 0)
+        case let .notch(width, radius, _):
+            length = max(bounds.width + 2 * bounds.height - 3 * width - (4 - .pi) * (radius - width / 2), 0)
         }
         let duration = (1 - current) / timing.rate
+        // Işık saatlerce açık kalır: her adım bir fiziksel piksel (0,5 pt) ve saniyede en çok birkaç adım.
+        let isLight = if case .notch = style { true } else { false }
         let animation = ProgressPixelAnimation.make(from: current, duration: duration,
-                                                    pixelLength: Double(length * (window?.backingScaleFactor ?? 2)))
+                                                    pixelLength: Double(length * (window?.backingScaleFactor ?? 2)),
+                                                    keyPath: keyPath, stepsPerPixel: isLight ? 1 : 4, maximumRate: isLight ? 4 : 30)
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = false
         fillLayer.add(animation, forKey: Self.progressKey)
@@ -164,12 +185,13 @@ final class TimeProgressLayerView: NSView {
 /// on a continuous animation, discrete keyframes do not change between samples.
 /// This is built once on timing/geometry changes, with bounded memory and no timer.
 enum ProgressPixelAnimation {
-    static func make(from progress: Double, duration: Double, pixelLength: Double) -> CAKeyframeAnimation {
+    static func make(from progress: Double, duration: Double, pixelLength: Double, keyPath: String = "strokeEnd",
+                     stepsPerPixel: Double = 4, maximumRate: Double = 30) -> CAKeyframeAnimation {
         let remainingPixels = max(pixelLength, 0) * max(1 - progress, 0)
-        let pixelSteps = ceil(remainingPixels * 4)
-        let frameSteps = floor(max(duration, 0) * 30)
+        let pixelSteps = ceil(remainingPixels * stepsPerPixel)
+        let frameSteps = floor(max(duration, 0) * maximumRate)
         let steps = Int(min(max(min(pixelSteps, frameSteps), 1), 8192))
-        let animation = CAKeyframeAnimation(keyPath: "strokeEnd")
+        let animation = CAKeyframeAnimation(keyPath: keyPath)
         animation.values = (0...steps).map { progress + (1 - progress) * Double($0) / Double(steps) }
         animation.keyTimes = (0...steps).map { NSNumber(value: Double($0) / Double(steps)) }
         animation.duration = duration

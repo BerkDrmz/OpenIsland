@@ -251,7 +251,9 @@ struct IslandMachineTests {
         let meeting = IslandNotice.meeting(title: "Standup", minutes: 5).duration
         let critical = IslandNotice.power(PowerEvent(kind: .critical, level: 0.05, isCharging: false)).duration
         #expect(color < airPods && airPods < track && track < download && download < meeting)
-        #expect(critical >= meeting, "Kritik pil en az toplantı kadar görünür kalmalı")
+        #expect(critical > download, "Kritik pil, yalnız okunan bildirimlerin en uzunudur")
+        let withFile = IslandNotice.transferFinished(name: "a", url: URL(fileURLWithPath: "/a")).duration
+        #expect(meeting == withFile && meeting > critical, "Düğmeli bildirimde düğmeye uzanacak süre vardır")
     }
 
     @Test func noticeStaysWhilePointerRestsOnItAndLingersAfterExit() {

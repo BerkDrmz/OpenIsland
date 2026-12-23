@@ -399,7 +399,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         let cleanLink="https://example.invalid/p%2f?id=42&x=1&x=2#keep"
         let originalItem=ClipItem(content:.text(originalLink),date:Date(),sourceApp:"Private fixture")
         linkHistory.copy(originalItem)
-        let clips=ClipboardPanelView(history:linkHistory,downloader:LinkDownloader())
+        let clips=ClipboardPanelView(history:linkHistory,downloader:LinkDownloader(),preferences:env.preferences)
         clips.frame=CGRect(x:0,y:0,width:760,height:220);root.addSubview(clips);clips.didShow();clips.layoutSubtreeIfNeeded()
         func clipRow(_ view:NSView,_ label:String)->NSView? {
             if view.accessibilityLabel()==label {return view}
@@ -476,32 +476,40 @@ private final class CountingSymbolDescriptionImage: NSImage {
             let metrics=NotchMetrics(notchSize:CGSize(width:192,height:33.5),style:.notch,scale:scale,expandedSurfaceSize:surface)
             let model=IslandViewModel(metrics:metrics,configuration:.init(),hapticPerformer:{_ in})
             model.hapticsEnabled=false;model.send(.demoModeChanged(isOn:true));model.send(.tapped)
-            let header=HeaderView(model:model,environment:env);header.frame=CGRect(x:0,y:0,width:900,height:metrics.notchSize.height);root.addSubview(header)
+            let header=HeaderView(model:model);header.frame=CGRect(x:0,y:0,width:900,height:metrics.notchSize.height);root.addSubview(header)
+            let strip=TabStripView(model:model,environment:env);root.addSubview(strip)
+            var firstOffsets:[CGFloat]?
             for style in MotionStyle.allCases { model.motionStyle=style
                 for tab in ExpandedTab.allCases {
-                    model.send(.selectTab(tab));header.refresh();header.layoutRow(tab:tab,frameWidth:900);header.layoutSubtreeIfNeeded()
-                    let buttons=header.subviews.compactMap{$0 as? TabButtonView}
+                    model.send(.selectTab(tab));header.refresh();strip.refresh()
+                    let body=IslandLayoutEngine.layout(for:.expanded(tab),metrics:metrics).size.width
+                    header.layoutRow(bodyWidth:body,side:16,spec:nil);header.layoutSubtreeIfNeeded()
+                    strip.layoutStrip(tab:tab,y:0,width:body,below:5,spec:nil);strip.layoutSubtreeIfNeeded()
+                    let buttons=strip.subviews.compactMap{$0 as? TabButtonView}
                     check(buttons.count==9,"nine tabs at \(scale)/\(surface)")
                     check(buttons.filter{$0.isSelected}.map(\.tab)==[tab],"selected tab/AX model \(tab)")
+                    let offsets=buttons.map{$0.frame.minX-body/2}.sorted()
+                    if let firstOffsets { check(zip(firstOffsets,offsets).allSatisfy{abs($0-$1)<=0.5},"tab icons moved sideways on \(tab)") } else { firstOffsets=offsets }
+                    check(buttons.allSatisfy{$0.frame.minX>=0 && $0.frame.maxX<=body},"tab strip overflows \(tab)")
                     for button in buttons {
                         check(button.isAccessibilityElement() && button.accessibilityRole() == .button,"AX role \(button.tab)")
                         check(button.accessibilityLabel()==button.tab.title && button.toolTip==button.tab.title,"AX label/tooltip \(button.tab)")
                         let p=NSPoint(x:button.frame.midX,y:button.frame.midY)
-                        let hit=header.hitTest(p)
+                        let hit=strip.hitTest(strip.convert(p,to:strip.superview))
                         check(hit === button || hit?.isDescendant(of:button)==true,"native hit region \(button.tab)")
-                        let expected=NSAccessibility.screenRect(fromView:header,rect:button.frame)
+                        let expected=NSAccessibility.screenRect(fromView:strip,rect:button.frame)
                         check(button.accessibilityFrame().size==expected.size,"AX endpoint size \(button.tab)")
                     }
-                    if let button=buttons.first(where:{$0.tab==tab}),let capsule=header.layer?.sublayers?.first {
+                    if let button=buttons.first(where:{$0.tab==tab}),let capsule=strip.layer?.sublayers?.first {
                         check(abs(capsule.position.x-capsule.bounds.width/2-button.frame.minX)<0.01,"capsule endpoint \(tab)")
                     }
                 }
             }
-            model.send(.selectTab(.notes));header.refresh();header.layoutRow(tab:.notes,frameWidth:900)
-            env.preferences.focusModule=false;header.refresh()
-            check(header.subviews.compactMap{$0 as? TabButtonView}.filter{$0.isSelected}.map(\.tab)==[.notes],"module rebuild lost selected state")
+            model.send(.selectTab(.notes));strip.refresh()
+            env.preferences.focusModule=false;strip.refresh()
+            check(strip.subviews.compactMap{$0 as? TabButtonView}.filter{$0.isSelected}.map(\.tab)==[.notes],"module rebuild lost selected state")
             env.preferences.focusModule=true
-            header.removeFromSuperview();model.cancelPendingEffects()
+            header.removeFromSuperview();strip.removeFromSuperview();model.cancelPendingEffects()
         }}}
         // Two independent owners: deallocating a suspended cached panel must
         // NOT consume another window's live System/Mirror ownership count.
@@ -536,7 +544,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         check(container.isHidden && !container.isFadingOut && fake.hides==2,"final fade did not release owner")
         container.suspend();check(fake.hides==2,"suspending a completed fade released owner twice")
         checkSettingsPersistence(env)
-        checkPrivateClipboardFormats(root)
+        await checkPrivateClipboardFormats(root,env.preferences)
         checkDoubleClickTargets(env)
         container.removeFromSuperview();panel.close();model.cancelPendingEffects();env.shutdown()
         let data:[String:Any]=["checks":checks,"failures":failures,"status":failures.isEmpty ? "PASS":"FAIL",
@@ -555,7 +563,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 640, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         let content = FlippedView(frame: CGRect(x: 0, y: 0, width: 640, height: 200))
         panel.contentView = content
-        let focus = FocusPanelView(timer: env.focusTimer)
+        let focus = FocusPanelView(timer: env.focusTimer, history: env.focusHistory)
         focus.frame = content.bounds
         content.addSubview(focus)
         focus.didShow()
@@ -587,11 +595,11 @@ private final class CountingSymbolDescriptionImage: NSImage {
             "Harici ekran ve ekran düzeni değişikliği":"displayNotices",
             "Pil ve şarj (adaptör, %20, %10, %100)":"batteryNotices",
             "Ses aygıtı bağlandı / ayrıldı (AirPods, kulaklık)":"audioDeviceNotices",
-            "Parça değişimi":"trackChangeNotices", "Toplantı hatırlatması (5 dk önce)":"meetingReminders",
+            "Parça değişimi":"trackChangeNotices", "Toplantı hatırlatması":"meetingReminders",
             "Kilit açıldı":"unlockNotices", "Dock'ta pencere önizlemeleri":"dockWindowPreviews",
             "Son pencereyi kırmızı düğmeden kapatınca uygulamadan çık":"quitOnLastWindowClose",
-            "Klavye kısayolu ⌃⌥⌘I ile aç/kapat":"globalHotKey",
-            "Pano geçmişi ve renk seçici":"clipboardHistoryEnabled",
+            "Klavye kısayolları":"globalHotKey",
+            "Pano geçmişi ve bağlantıdan indirme":"clipboardHistoryEnabled",
             "Odak: zamanlayıcı, takvim, anımsatıcılar":"focusModule",
             "Notlar ve uygulama kısayolları":"notesModule", "Ayna (kamera önizlemesi)":"mirrorModule",
             "Sistem: CPU, GPU, bellek, sıcaklık, parlaklık":"systemModule",
@@ -602,7 +610,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
             "Pomodoro canlı etkinliği (kalan dakika)":"timerActivity"
         ]
         func all(_ v:NSView)->[NSView] { [v]+v.subviews.flatMap(all) }
-        let forms=[SettingsContent.general(env),SettingsContent.notifications(env),SettingsContent.system(env),SettingsContent.modules(env.preferences)]
+        let forms=[SettingsContent.general(env),SettingsContent.notifications(env),SettingsContent.system(env),SettingsContent.shortcuts(env),SettingsContent.modules(env.preferences)]
         var tested=Set<String>()
         for view in forms {
             guard let form=view as? SettingsFormView else{check(false,"settings form missing");continue}
@@ -658,7 +666,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         // Login registration and permission-grant buttons intentionally NOT run.
     }
 
-    private func checkPrivateClipboardFormats(_ root:NSView) {
+    private func checkPrivateClipboardFormats(_ root:NSView,_ preferences:Preferences) async {
         let board=NSPasteboard(name:.init("OpenIsland.private-formats-"+UUID().uuidString))
         defer{board.releaseGlobally()}
         let history=ClipboardHistory(storeURL:AppPaths.support.appendingPathComponent("format-history.json"),pasteboard:board)
@@ -666,8 +674,12 @@ private final class CountingSymbolDescriptionImage: NSImage {
         let png=image.representation(using:.png,properties:[:])!
         let file=AppPaths.support.appendingPathComponent("OpenIsland format 你好.bin")
         let bytes=Data([0,1,2,127,128,255]);try! bytes.write(to:file)
-        let formats:[ClipItem.Content]=[.text("OpenIsland private format"),.image(png),.files([file])]
-        let panel=ClipboardPanelView(history:history,downloader:LinkDownloader())
+        var stored:ClipImage?
+        history.images.ingest(png,isPNG:true){stored=$0}
+        for _ in 0..<300 where stored==nil {try? await Task.sleep(for:.milliseconds(10))}
+        guard let stored else{check(false,"image was not stored");return}
+        let formats:[ClipItem.Content]=[.text("OpenIsland private format"),.image(stored),.files([file])]
+        let panel=ClipboardPanelView(history:history,downloader:LinkDownloader(),preferences:preferences)
         panel.frame=CGRect(x:0,y:0,width:760,height:220);root.addSubview(panel);panel.didShow()
         defer{panel.didHide();panel.removeFromSuperview()}
         func row(_ v:NSView,_ label:String)->NSView? { if v.accessibilityLabel()==label{return v};return v.subviews.lazy.compactMap{row($0,label)}.first }
@@ -675,12 +687,12 @@ private final class CountingSymbolDescriptionImage: NSImage {
             let item=ClipItem(content:content,date:Date(),sourceApp:"Private format fixture")
             history.copy(item);panel.didHide();panel.didShow();panel.layoutSubtreeIfNeeded()
             let label:String
-            switch content{case .text(let t):label=t;case .image:label="Görsel";case .files:label=file.lastPathComponent}
+            switch content{case .text(let t):label=t;case .image(let image):label=image.title;case .files:label=file.lastPathComponent}
             guard let native=row(panel,label)else{check(false,"native clipboard format row missing");continue}
             check(native.accessibilityPerformPress(),"native clipboard format row press failed")
             switch content {
             case .text(let text):check(board.string(forType:.string)==text,"native text copy altered bytes")
-            case .image(let data):check(board.data(forType:.png)==data,"native image copy altered bytes")
+            case .image:check(board.data(forType:.png)==png,"native image copy altered bytes")
             case .files(let files):check(board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL] == files,"native file copy changed original URL")
             }
             let remove=native.accessibilityCustomActions()?.first{$0.name=="Geçmişten sil"}

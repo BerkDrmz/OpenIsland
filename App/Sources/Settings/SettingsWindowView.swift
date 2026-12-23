@@ -48,6 +48,7 @@ final class SettingsRootView: NSView, NSTableViewDataSource, NSTableViewDelegate
             Page(title: "Ada", symbol: "capsule.fill", tint: .systemIndigo) { SettingsContent.general(environment) },
             Page(title: "Bildirimler", symbol: "bell.badge.fill", tint: .systemRed) { SettingsContent.notifications(environment) },
             Page(title: "Modüller", symbol: "square.grid.2x2.fill", tint: .systemPurple) { SettingsContent.modules(environment.preferences) },
+            Page(title: "Kısayollar", symbol: "command", tint: .systemTeal) { SettingsContent.shortcuts(environment) },
             Page(title: "Sistem", symbol: "gearshape.fill", tint: .systemGray) { SettingsContent.system(environment) },
             Page(title: "İzinler", symbol: "hand.raised.fill", tint: .systemBlue) { SettingsContent.permissions(environment) },
         ]
@@ -219,7 +220,9 @@ enum SettingsContent {
             SettingsSection(header: "Görünüm", rows: [
                 segmented("Açık ada boyutu", symbol: "arrow.up.left.and.arrow.down.right", tint: .systemTeal, sizes,
                           titles: { $0 == .compact ? "Kompakt" : "Standart" }, \.expandedSurfaceSize),
-            ], footer: "Çentiğe kesintisiz bağlı yüzey. Kompakt görünüm çevredeki boşluğu azaltır; sekmeler ve içerikler aynı boyutta kalır."),
+                segmented("Kapalıyken ilerleme", symbol: "light.min", tint: .systemOrange, [true, false],
+                          titles: { $0 ? "Çentik ışığı" : "Kanatlar" }, \.notchLight),
+            ], footer: "Kompakt görünüm çevredeki boşluğu azaltır; sekmeler ve içerikler aynı boyutta kalır. Çentik ışığı odağı, toplantıyı, indirmeyi ve şarkıyı çentiğin çevresindeki ince çizgide gösterir; kanatlar iki yanda simge ve süre açar. Çentiksiz ekranlarda hep kanatlar kullanılır."),
             SettingsSection(header: "Hareket ve his", rows: [
                 segmented("Üzerine gelince aç", symbol: "cursorarrow.rays", tint: .systemBlue, HoverPreset.allCases, titles: \.title, \.hoverPreset),
                 segmented("Hareket", symbol: "wind", tint: .systemCyan, MotionStyle.allCases, titles: \.title, \.motionStyle),
@@ -238,6 +241,7 @@ enum SettingsContent {
     /// Bildirimler: adanın kısa süre gösterdiği olaylar.
     static func notifications(_ environment: AppEnvironment) -> NSView {
         let p = environment.preferences
+        let calendar = environment.calendar
         return SettingsFormView(title: "Bildirimler", subtitle: "Ada, kısa süreli olayları çentikte gösterir. Görmek istediklerini seç.", sections: [
             SettingsSection(header: "Geçici bildirimler", rows: [
                 toggle(p, "Ağ bağlantısı kesildi / geri geldi", \.networkNotices, symbol: "wifi", tint: .systemBlue),
@@ -245,25 +249,83 @@ enum SettingsContent {
                 toggle(p, "Pil ve şarj (adaptör, %20, %10, %100)", \.batteryNotices, symbol: "battery.100percent.bolt", tint: .systemGreen),
                 toggle(p, "Ses aygıtı bağlandı / ayrıldı (AirPods, kulaklık)", \.audioDeviceNotices, symbol: "headphones", tint: .systemPurple),
                 toggle(p, "Parça değişimi", \.trackChangeNotices, symbol: "music.note", tint: .systemPink),
-                toggle(p, "Toplantı hatırlatması (5 dk önce)", \.meetingReminders, symbol: "calendar", tint: .systemRed),
                 toggle(p, "Kilit açıldı", \.unlockNotices, symbol: "lock.open.fill", tint: .systemGray),
             ]),
+            SettingsSection(header: "Toplantılar", rows: [
+                toggle(p, "Toplantı hatırlatması", \.meetingReminders, symbol: "calendar", tint: .systemRed),
+                SettingsPopUpRow("Ne kadar önce", symbol: "clock.fill", tint: .systemOrange,
+                                 items: MeetingRules.leadMinutes.map { "\($0) dakika" },
+                                 get: { MeetingRules.leadMinutes.firstIndex(of: p.meetingLeadMinutes) ?? -1 },
+                                 set: { if MeetingRules.leadMinutes.indices.contains($0) { p.meetingLeadMinutes = MeetingRules.leadMinutes[$0] } }),
+                SettingsMenuRow("Takvimler", symbol: "checklist", tint: .systemBlue, summary: {
+                    let all = calendar.calendars
+                    guard calendar.hasAccess, !all.isEmpty else { return nil }
+                    let shown = all.filter { !p.hiddenCalendars.contains($0.id) }.count
+                    return shown == all.count ? "Tümü" : "\(shown) / \(all.count)"
+                }, unavailable: "Takvim izni verilince seçilebilir", menu: { calendarMenu(calendar, p) }),
+            ], footer: "Bağlantısı olan toplantıda bildirimdeki \"Katıl\" düğmesi görüşmeyi açar, \"Sonra\" 1 dakika kala yeniden hatırlatır. Gizlenen takvimler Nook'ta da görünmez."),
         ])
     }
 
-    /// Sistem: Dock, pencere kapatma, kısayol, başlangıç ve demo modu.
+    private static func calendarMenu(_ calendar: CalendarService, _ p: Preferences) -> NSMenu {
+        let menu = NSMenu()
+        for info in calendar.calendars {
+            let hidden = p.hiddenCalendars.contains(info.id)
+            let item = StatusMenuItem(title: info.title, keyEquivalent: "") {
+                if hidden { p.hiddenCalendars.removeAll { $0 == info.id } } else { p.hiddenCalendars.append(info.id) }
+            }
+            item.state = hidden ? .off : .on
+            if let color = info.color {
+                item.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 8, weight: .regular).applying(.init(paletteColors: [color])))
+            }
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// Kısayollar: adayı aç/kapat ve sekmeleri doğrudan açan bileşimler.
+    static func shortcuts(_ environment: AppEnvironment) -> NSView {
+        let p = environment.preferences
+        let hotKey = environment.hotKey
+        func row(_ action: ShortcutAction, _ title: String, symbol: String, tint: NSColor) -> SettingsShortcutRow {
+            SettingsShortcutRow(title, symbol: symbol, tint: tint, get: { p.shortcuts[action] },
+                                set: { p.setShortcut($0, for: action) },
+                                problem: { p.globalHotKey ? hotKey.problems[action].map(shortcutProblem) : nil },
+                                enabled: { p.globalHotKey }, recording: { hotKey.setSuspended($0) })
+        }
+        return SettingsFormView(title: "Kısayollar", subtitle: "Adayı ve sekmeleri her uygulamadan klavyeyle aç.", sections: [
+            SettingsSection(rows: [
+                toggle(p, "Klavye kısayolları", \.globalHotKey, symbol: "keyboard", tint: .systemGray),
+                row(.toggle, "Adayı aç / kapat", symbol: "capsule.fill", tint: .systemIndigo),
+            ], footer: "Değiştirmek için kutuya tıkla ve yeni tuşlara bas. Esc vazgeçer, ⌫ kısayolu siler."),
+            SettingsSection(header: "Sekmeler", rows: IslandLayoutEngine.TabStrip.order.map {
+                row(.tab($0), $0.title, symbol: $0.stripSymbolName, tint: .systemTeal)
+            }, footer: "Sekme zaten açıksa aynı kısayol adayı kapatır. Kapalı modülün kısayolu çalışmaz."),
+        ])
+    }
+
+    private static func shortcutProblem(_ problem: HotKeyService.Problem) -> String {
+        switch problem {
+        case .duplicate(.toggle): "\"Adayı aç / kapat\" ile aynı; çalışmıyor."
+        case .duplicate(.tab(let tab)): "\"\(tab.title)\" ile aynı; çalışmıyor."
+        case .system: "macOS da bu kısayolu kullanıyor; ikisi birden çalışabilir."
+        case .unavailable: "Başka bir uygulama kullanıyor; çalışmıyor."
+        }
+    }
+
+    /// Sistem: Dock, pencere kapatma, başlangıç, güncelleme ve demo modu.
     static func system(_ environment: AppEnvironment) -> NSView {
         let p = environment.preferences
         p.refreshLaunchAtLogin()
-        let form = SettingsFormView(title: "Sistem", subtitle: "Dock, pencere kapatma, kısayol ve başlangıç davranışları.", sections: [
+        let form = SettingsFormView(title: "Sistem", subtitle: "Dock, pencere kapatma, başlangıç ve güncelleme davranışları.", sections: [
             SettingsSection(header: "Pencereler ve Dock", rows: [
                 toggle(p, "Dock'ta pencere önizlemeleri", \.dockWindowPreviews, symbol: "dock.rectangle", tint: .systemBlue,
                        detail: "Uygulama simgesinde durunca açık pencereleri gösterir; tıklayınca seçili pencereye geçer. Erişilebilirlik ve ekran erişimi gerekir. Görüntüler kaydedilmez; sürekli ekran yakalama yapılmaz."),
                 toggle(p, "Son pencereyi kırmızı düğmeden kapatınca uygulamadan çık", \.quitOnLastWindowClose, symbol: "xmark.circle.fill", tint: .systemRed,
                        detail: "Erişilebilirlik izni gerekir. Diğer açık pencereler ve kaydetme uyarıları korunur; Finder kapanmaz."),
             ]),
-            SettingsSection(header: "Başlatma ve kısayollar", rows: [
-                toggle(p, "Klavye kısayolu ⌃⌥⌘I ile aç/kapat", \.globalHotKey, symbol: "command", tint: .systemGray),
+            SettingsSection(header: "Başlatma", rows: [
                 SettingsToggleRow("Oturum açılışında başlat", symbol: "power", tint: .systemGreen, get: { p.launchAtLogin },
                                   set: { p.launchAtLogin = $0 }, enabled: { AppPaths.isRunningAsBundle }),
                 SettingsToggleRow("Oturumda erken başlat", symbol: "bolt", tint: .systemGreen,
@@ -278,7 +340,7 @@ enum SettingsContent {
                 }) { p.selectEarlyLogin(true) },
                 SettingsCaptionRow { p.launchAtLoginError },
                 toggle(p, "Demo modu (ekran kaydı ve sunum)", \.demoMode, symbol: "play.rectangle.fill", tint: .systemPurple),
-            ], footer: "Demo modunda ada kendiliğinden kapanmaz, duraklatılan müzik kanatta kalır ve tam ekranda da görünür. Adayı kapatmak için ona sağ tıkla veya ⌃⌥⌘I kısayolunu kullan; demo modu da aynı menüden açılıp kapanır. Saklanmaz: uygulama yeniden açılınca kapalı başlar."),
+            ], dynamicFooter: { "Demo modunda ada kendiliğinden kapanmaz, duraklatılan müzik kanatta kalır ve tam ekranda da görünür. Adayı kapatmak için ona sağ tıkla\(p.globalHotKey ? p.shortcuts[.toggle].map { " veya " + $0.displayText + " kısayolunu kullan" } ?? "" : ""); demo modu da aynı menüden açılıp kapanır. Saklanmaz: uygulama yeniden açılınca kapalı başlar." }),
         ])
         SettingsActivation.observe(form) { p.refreshLaunchAtLogin() }
         return form
@@ -293,12 +355,21 @@ enum SettingsContent {
                                      set: { if layouts.indices.contains($0) { p.nookLayout = layouts[$0] } }),
             ], dynamicFooter: { p.nookLayout.summary }),
             SettingsSection(header: "Sekmeler", rows: [
-                toggle(p, "Pano geçmişi ve renk seçici", \.clipboardHistoryEnabled, symbol: "doc.on.clipboard.fill", tint: .systemOrange),
+                toggle(p, "Pano geçmişi ve bağlantıdan indirme", \.clipboardHistoryEnabled, symbol: "doc.on.clipboard.fill", tint: .systemOrange),
                 toggle(p, "Odak: zamanlayıcı, takvim, anımsatıcılar", \.focusModule, symbol: "timer", tint: .systemRed),
                 toggle(p, "Notlar ve uygulama kısayolları", \.notesModule, symbol: "note.text", tint: .systemYellow),
                 toggle(p, "Ayna (kamera önizlemesi)", \.mirrorModule, symbol: "camera.fill", tint: .systemGray),
                 toggle(p, "Sistem: CPU, GPU, bellek, sıcaklık, parlaklık", \.systemModule, symbol: "cpu.fill", tint: .systemGreen),
             ], footer: "Kapalı modülün sekmesi gösterilmez ve arka planda hiçbir şey çalıştırmaz. Nook, Medya ve Raf her zaman açıktır."),
+            SettingsSection(header: "Pano geçmişi", rows: [
+                SettingsPopUpRow("Kopyaları sakla", symbol: "clock.arrow.circlepath", tint: .systemOrange,
+                                 items: ClipboardRetention.allCases.map(\.title),
+                                 get: { ClipboardRetention.allCases.firstIndex(of: p.clipboardRetention) ?? -1 },
+                                 set: { if ClipboardRetention.allCases.indices.contains($0) { p.clipboardRetention = ClipboardRetention.allCases[$0] } }),
+                SettingsMenuRow("Kaydedilmeyen uygulamalar", symbol: "eye.slash.fill", tint: .systemGray, summary: {
+                    p.clipboardExcludedApps.isEmpty ? "Yok" : "\(p.clipboardExcludedApps.count) uygulama"
+                }, menu: { excludedAppsMenu(p) }),
+            ], footer: "En son 40 kopya tutulur; sabitlenenler sayıya ve süreye girmez. Görseller tam boyutuyla saklanır. Kayıtlar yalnız bu Mac'te, yalnız senin hesabının okuyabildiği dosyalardadır; şifrelenmez. Parola yöneticilerinin gizli işaretlediği kopyalar hiç kaydedilmez."),
             SettingsSection(header: "Sistem entegrasyonu", rows: [
                 toggle(p, "Sıcaklık, parlaklık ve klavye ışığı", \.systemPrivateSensors, symbol: "thermometer.medium", tint: .systemOrange),
                 toggle(p, "Trackpad jestleri (yatay: parça, dikey: ses)", \.gesturesEnabled, symbol: "hand.draw.fill", tint: .systemBlue),
@@ -308,6 +379,52 @@ enum SettingsContent {
                 toggle(p, "Pomodoro canlı etkinliği (kalan dakika)", \.timerActivity, symbol: "timer", tint: .systemRed),
             ]),
         ])
+    }
+
+    private static func excludedAppsMenu(_ p: Preferences) -> NSMenu {
+        let menu = NSMenu()
+        func icon(_ url: URL?) -> NSImage? {
+            guard let url else { return nil }
+            let image = NSWorkspace.shared.icon(forFile: url.path)
+            image.size = NSSize(width: 16, height: 16)
+            return image
+        }
+        for id in p.clipboardExcludedApps {
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            let item = StatusMenuItem(title: url.map { FileManager.default.displayName(atPath: $0.path) } ?? id, keyEquivalent: "") {
+                p.clipboardExcludedApps.removeAll { $0 == id }
+            }
+            item.state = .on
+            item.image = icon(url)
+            item.toolTip = "Tıkla: yeniden kaydet"
+            menu.addItem(item)
+        }
+        if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+        menu.addItem(.sectionHeader(title: "Açık uygulamalardan ekle"))
+        let own = Bundle.main.bundleIdentifier
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.bundleIdentifier != nil && $0.bundleIdentifier != own
+                && !p.clipboardExcludedApps.contains($0.bundleIdentifier!)
+        }.sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
+        for app in running {
+            guard let id = app.bundleIdentifier else { continue }
+            let item = StatusMenuItem(title: app.localizedName ?? id, keyEquivalent: "") {
+                if !p.clipboardExcludedApps.contains(id) { p.clipboardExcludedApps.append(id) }
+            }
+            item.image = icon(app.bundleURL)
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(StatusMenuItem(title: "Uygulama seç…", keyEquivalent: "") {
+            let panel = NSOpenPanel()
+            panel.directoryURL = URL(fileURLWithPath: "/Applications")
+            panel.allowedContentTypes = [.application]
+            panel.prompt = "Ekle"
+            guard panel.runModal() == .OK, let id = panel.url.flatMap(Bundle.init(url:))?.bundleIdentifier,
+                  !p.clipboardExcludedApps.contains(id) else { return }
+            p.clipboardExcludedApps.append(id)
+        })
+        return menu
     }
 
     /// İzinler: durumlar yalnız bu sekme açılınca ve uygulama yeniden etkinleşince okunur (SwiftUI ile aynı).

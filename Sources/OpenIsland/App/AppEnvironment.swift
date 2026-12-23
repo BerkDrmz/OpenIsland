@@ -19,7 +19,8 @@ final class AppEnvironment {
     let colorPicker = ColorPickerService()
     /// İsteğe bağlı bağlantıdan indirme; yalnız kullanıcı basınca çalışır.
     let linkDownloader = LinkDownloader()
-    let focusTimer = FocusTimer()
+    let focusHistory: FocusHistoryStore
+    let focusTimer: FocusTimer
     let eventStore = EventStoreProvider()
     let calendar: CalendarService
     let reminders: RemindersService
@@ -40,9 +41,13 @@ final class AppEnvironment {
     /// SwiftUI'nin Ayarlar sahnesini açan eylem; adanın kök görünümü göründüğünde SwiftUI ortamından alınır
     /// (AppKit'ten açmanın desteklenen yolu `openSettings` eylemidir).
     var settingsAction: (() -> Void)?
+    /// Bildirim düğmesi işini yaptı: bildirim bütün ekranlarda kapanır (koordinatör bağlar).
+    var onNoticeHandled: (() -> Void)?
 
     init(mirror: CameraMirror? = nil, media: MediaController = MediaController()) {
         self.media = media
+        focusHistory = FocusHistoryStore()
+        focusTimer = FocusTimer(history: focusHistory)
         self.mirror = mirror ?? CameraMirror()
         calendar = CalendarService(provider: eventStore)
         reminders = RemindersService(provider: eventStore)
@@ -84,7 +89,10 @@ final class AppEnvironment {
         permissions.stop()
         launcher.shutdown()
         notes.flush()
+        shelf.flush()
+        clipboard.flush()
         focusTimer.shutdown()
+        focusHistory.flush()
         SpacePresentationController.shared.tearDown()
         media.stop()
         mirror.stop()
@@ -98,7 +106,7 @@ final class AppEnvironment {
         network.stop()
         calendar.stop()
         reminders.shutdown()
-        hotKey.setEnabled(false)
+        hotKey.stop()
         fullscreen.stop()
         screens.stop()
         lifecycle.stop()
