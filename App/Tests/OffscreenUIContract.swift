@@ -104,6 +104,110 @@ private final class CountingSymbolDescriptionImage: NSImage {
         check(bars.allSatisfy { $0.animationKeys()?.isEmpty != false }, "retired pulse kept animations")
     }
 
+    private func checkUnlockFeedback(root: FlippedView) async {
+        // Use local centers, never synthesize a global macOS unlock or wake.
+        let workspace = NotificationCenter(), distributed = NotificationCenter()
+        let monitor = SystemLifecycleMonitor()
+        let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+        let locked = Notification.Name("com.apple.screenIsLocked")
+        var events: [String] = []
+        monitor.onWake = { events.append("wake") }
+        monitor.onLock = { events.append("lock") }
+        monitor.onUnlock = { events.append("unlock") }
+        monitor.start(workspace: workspace, distributed: distributed)
+        monitor.start(workspace: workspace, distributed: distributed)
+        distributed.post(name: unlocked, object: nil)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        distributed.post(name: locked, object: nil)
+        distributed.post(name: unlocked, object: nil)
+        workspace.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        check(events == ["unlock", "wake", "lock", "unlock"], "lifecycle monitor missed or multiplied events")
+        monitor.stop()
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        distributed.post(name: unlocked, object: nil)
+        check(events.count == 4, "stopped lifecycle monitor still received events")
+
+        let metrics = NotchMetrics(notchSize: CGSize(width: 192, height: 33.5), style: .notch)
+        let model = IslandViewModel(metrics: metrics, configuration: .init(), hapticPerformer: { _ in })
+        let frame = CGRect(origin: .zero, size: IslandLayoutEngine.layout(for: .notice(.unlocked), metrics: metrics).size)
+        model.send(.mediaPlaybackChanged(isPlaying: true))
+        model.send(.noticeRequested(.unlocked))
+        let view = UnlockContentView(model: model)
+        view.frame = frame
+        root.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        let icon = view.subviews.first as? SymbolView
+        check(view.subviews.count == 1 && icon?.symbolName == "lock.fill",
+              "unlock did not start with just the closed lock")
+        check(icon?.image != nil && icon?.frame.midX == view.bounds.midX + IslandLayoutEngine.unlockIconOffset(for: metrics),
+              "closed glyph failed to load or overlaps the physical notch")
+        let natural = AppMotion.morph(from: .compact(.media), to: .notice(.unlocked), style: .natural)
+        check(natural.response == 0.4 && natural.damping == 0.72 && natural.delay == 0, "unlock shell uses the wrong spring")
+        check(AppMotion.morph(from: .idle, to: .notice(.unlocked), style: .reduced) == AppMotion.reduced,
+              "unlock shell does not respect Reduce Motion")
+        func pose(_ layout: IslandLayout) -> NativeSurfaceMotion.Pose {
+            .init(width: layout.size.width, height: layout.size.height, topRadius: layout.topCornerRadius,
+                  bottomRadius: layout.bottomCornerRadius, topInset: layout.topInset)
+        }
+        let closed = pose(IslandLayoutEngine.layout(for: .idle, metrics: metrics))
+        let target = pose(model.layout)
+        let surface = CAShapeLayer(), mask = CAShapeLayer()
+        let start = CACurrentMediaTime()
+        let motion = NativeSurfaceMotion(surface: surface, mask: mask, pose: closed,
+                                         canvasWidth: 900, style: .notch, now: { start })
+        motion.morph(to: target, spec: natural)
+        let initial = motion.pose(at: start)
+        let mid = motion.pose(at: start + 0.10)
+        let x = 450 + IslandLayoutEngine.unlockIconOffset(for: metrics)
+        let iconCenter = CGPoint(x: x, y: target.height / 2)
+        check(initial == closed && mid.width > closed.width && mid.height > closed.height,
+              "shell snapped or did not expand along both axes")
+        check(!initial.path(canvasWidth: 900, style: .notch).contains(iconCenter)
+              && mid.path(canvasWidth: 900, style: .notch).contains(iconCenter),
+              "the opening mask did not reveal the lock before the symbol swap")
+        let surfaceAnimation = surface.animation(forKey: NativeSurfaceMotion.animationKey) as? CAKeyframeAnimation
+        let maskAnimation = mask.animation(forKey: NativeSurfaceMotion.animationKey) as? CAKeyframeAnimation
+        check(surfaceAnimation != nil && surfaceAnimation?.keyTimes == maskAnimation?.keyTimes,
+              "unlock shape and mask do not use the same animation clock")
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
+        while icon?.symbolName != "lock.open.fill", ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        check(icon?.symbolName == "lock.open.fill" && icon?.image != nil && model.presentation == .notice(.unlocked),
+              "visible glyph never became the open lock")
+        let dismissal = ContinuousClock.now.advanced(by: .seconds(2))
+        while model.presentation == .notice(.unlocked), ContinuousClock.now < dismissal {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        check(model.presentation == .compact(.media), "unlock did not return to playing compact media")
+        view.removeFromSuperview()
+
+        model.send(.noticeRequested(.unlocked))
+        let cancelled = UnlockContentView(model: model)
+        root.addSubview(cancelled)
+        cancelled.removeFromSuperview()
+        try? await Task.sleep(for: .milliseconds(240))
+        check((cancelled.subviews.first as? SymbolView)?.symbolName == "lock.fill",
+              "a detached lock received a stale glyph replacement")
+        model.send(.systemLocked)
+
+        // A hidden panel must not present merely because the timeout fired.
+        guard let hiddenWindow = root.window else {
+            check(false, "offscreen fixture lost its panel")
+            return
+        }
+        var result: [Bool] = []
+        let gate = UnlockVisibilityGate(window: hiddenWindow, canPresent: { true }) { result.append($0) }
+        gate.start()
+        gate.checkVisibility()
+        check(result.isEmpty, "hidden window passed the unlock visibility gate")
+        let timeout = ContinuousClock.now.advanced(by: .seconds(2))
+        while result.isEmpty, ContinuousClock.now < timeout {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        check(result == [false], "visibility gate must drop a hidden request exactly once")
+    }
+
     func run() async {
         let env=AppEnvironment()
         env.preferences.focusModule=true;env.preferences.notesModule=true;env.preferences.mirrorModule=true;env.preferences.systemModule=true
@@ -111,6 +215,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         let panel=NSPanel(contentRect:CGRect(x:60,y:60,width:900,height:400),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isReleasedWhenClosed=false;panel.ignoresMouseEvents=true;panel.backgroundColor = .black
         let root=FlippedView(frame:CGRect(x:0,y:0,width:900,height:400));panel.contentView=root
+        await checkUnlockFeedback(root: root)
         await checkWaveform(root: root)
         // Hidden placeholders must not read the system symbol localization
         // tables until an accessibility client actually asks for the label.

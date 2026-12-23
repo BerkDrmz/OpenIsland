@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 import os
 
 /// Kilit/uyku olaylarının zaman damgalı izi: `log show --predicate 'subsystem == "io.github.openisland"' --last 5m`.
@@ -21,11 +20,11 @@ final class SystemLifecycleMonitor {
     var onLock: (() -> Void)?
     var onClockChange: (() -> Void)?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
-    private var sessionInactive = false
+    private(set) var sessionInactive = false
 
-    func start() {
+    func start(workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
+               distributed: NotificationCenter = DistributedNotificationCenter.default()) {
         guard observers.isEmpty else { return }
-        let workspace = NSWorkspace.shared.notificationCenter
         observers.append((workspace, workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             LifecycleLog.note("didWake")
             MainActor.assumeIsolated { self?.onWake?() }
@@ -46,14 +45,14 @@ final class SystemLifecycleMonitor {
         observers.append((workspace, workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sessionUnlocked() }
         }))
-        let distributed = DistributedNotificationCenter.default()
         observers.append((distributed, distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             LifecycleLog.note("screenIsLocked")
             MainActor.assumeIsolated { self?.sessionLocked() }
         }))
         observers.append((distributed, distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             LifecycleLog.note("screenIsUnlocked")
-            MainActor.assumeIsolated { self?.sessionUnlocked() }
+            // A process launched after the screen was locked did not see screenIsLocked.
+            MainActor.assumeIsolated { self?.sessionUnlocked(explicit: true) }
         }))
     }
 
@@ -69,19 +68,9 @@ final class SystemLifecycleMonitor {
         onLock?()
     }
 
-    private func sessionUnlocked() {
-        guard sessionInactive else { return }
+    private func sessionUnlocked(explicit: Bool = false) {
+        guard sessionInactive || explicit else { return }
         sessionInactive = false
         onUnlock?()
-    }
-
-    // MARK: - Oturum açılışı
-
-    /// Public launch Apple Event identifies a login-item launch. Manual launches shortly
-    /// after boot must not look like authentication success. Call during didFinishLaunching.
-    static func launchedRightAfterLogin(within window: TimeInterval = 120) -> Bool {
-        guard let event = NSAppleEventManager.shared().currentAppleEvent,
-              event.eventID == kAEOpenApplication else { return false }
-        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 }

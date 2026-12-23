@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import IslandCore
 
 /// Uygulamanın "sinir sistemi": ekranlara göre pencere denetleyicilerini oluşturur, servis
@@ -21,11 +20,9 @@ final class IslandCoordinator {
     private var isAccessibilityTrusted = AXIsProcessTrusted()
     /// Genişletilmiş görünümlerin içerik miktarı (yeni ekranlardaki adalara da uygulanır).
     private var contentHints = ExpandedContent()
-    /// Çift tetiklemeleri ve hızlı kilit/açılma durumlarını önlemek için son kilit açılma zamanı.
-    private var lastUnlockTime: Date = .distantPast
-    private var unlockTraceTask: Task<Void, Never>?
-    /// Kilit ekranı kalkıp ada penceresi görünür olunca kilit açılma animasyonunu başlatan bekleyiciler.
-    private var unlockGates: [UnlockVisibilityGate] = []
+    private var unlockCooldown = UnlockFeedback.Cooldown()
+    private var unlockGate: UnlockVisibilityGate?
+    private var startupUnlockPending = false
     private var isStarted = false
 
     init(environment: AppEnvironment) {
@@ -34,10 +31,10 @@ final class IslandCoordinator {
 
     func stop() {
         isStarted = false
-        unlockTraceTask?.cancel()
-        unlockTraceTask = nil
-        unlockGates.forEach { $0.cancel() }
-        unlockGates.removeAll()
+        cancelUnlockVisibilityWait()
+        startupUnlockPending = false
+        unlockCooldown = .init()
+        environment.lifecycle.stop()
         accessibilityCheck?.cancel()
         accessibilityCheck = nil
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
@@ -56,7 +53,6 @@ final class IslandCoordinator {
         guard !isStarted else { return }
         isStarted = true
         let env = environment
-        let launchedAtLogin = SystemLifecycleMonitor.launchedRightAfterLogin()
         // İzin durumları yalnızca Ayarlar > Sistem Erişimi açıldığında okunur (açılışta iş yok).
 
         env.screens.onChange = { [weak self] _ in
@@ -83,7 +79,6 @@ final class IslandCoordinator {
         if env.preferences.audioDeviceNotices { env.bluetooth.start() }
         env.lifecycle.start()
         env.preferences.enableLaunchAtLoginOnFirstRun()
-        LifecycleLog.note("açılış: oturum açılışında başlat=\(SMAppService.mainApp.status.rawValue) (0 kayıtsız, 1 etkin, 2 onay bekliyor, 3 bulunamadı) oturum başlangıcına yakın=\(SystemLifecycleMonitor.launchedRightAfterLogin()) çalışma süresi=\(Int(ProcessInfo.processInfo.systemUptime)) sn")
         env.energy.onChange = { [weak self] in self?.applyPreferences() }
         env.energy.start()
         applyPreferences()
@@ -105,11 +100,14 @@ final class IslandCoordinator {
             controllers.values.forEach { $0.model.send(.selectTab(tab)) }
         }
 
-        // Oturum az önce açıldıysa (yeniden başlatma, çıkış → giriş, oturum açılışında başlatma) animasyonu
-        // ilk karede, doğru geometriyle oynat: masaüstü açıldıktan sonra geç belirme olmaz.
-        if env.preferences.unlockNotices, launchedAtLogin {
-            triggerUnlockNotice()
-        }
+        startupUnlockPending = env.preferences.unlockNotices
+        presentStartupUnlockIfReady()
+    }
+
+    private func presentStartupUnlockIfReady() {
+        guard startupUnlockPending, primaryController != nil else { return }
+        startupUnlockPending = false
+        triggerUnlockNotice()
     }
 
     // MARK: - Ekranlar
@@ -123,6 +121,10 @@ final class IslandCoordinator {
         let targets = environment.screens.targets(for: environment.preferences.displayTarget)
         let targetIDs = Set(targets.map(\.id))
 
+        if let window = unlockGate?.window,
+           controllers.values.contains(where: { $0.panel === window && !targetIDs.contains($0.screen.id) }) {
+            cancelUnlockVisibilityWait()
+        }
         for (id, controller) in controllers where !targetIDs.contains(id) {
             controller.close()
             controllers[id] = nil
@@ -145,6 +147,7 @@ final class IslandCoordinator {
                                          behavior: environment.preferences.effectiveFullscreenBehavior)
             }
         }
+        presentStartupUnlockIfReady()
     }
 
     /// Yeni oluşturulan adayı mevcut servis durumlarıyla eşitler.
@@ -166,53 +169,37 @@ final class IslandCoordinator {
         controllers.values.forEach { $0.model.send(event) }
     }
 
-    /// Kilit açılma geri bildirimini tetikler: donanım çentiği olan ekranı önceler,
-    /// peş peşe gelen sistem bildirimlerini (çift tetikleme / hızlı kilit) debounce eder.
+    /// One visible island and one shared debounce for launch, wake and unlock.
     private func triggerUnlockNotice() {
-        guard environment.preferences.unlockNotices else { LifecycleLog.note("unlock: ayar kapalı"); return }
-        let now = Date()
-        guard now.timeIntervalSince(lastUnlockTime) > 2.0 else { LifecycleLog.note("unlock: debounce (2 sn içinde tekrar)"); return }
-        lastUnlockTime = now
-        traceUnlock("tetik")
-
-        let notchControllers = controllers.values.filter { $0.screen.hasNotch }
-        let targets = notchControllers.isEmpty ? Array(controllers.values.prefix(1)) : notchControllers
-        unlockGates.forEach { $0.cancel() }
-        unlockGates = targets.map { controller in
-            // `screenIsUnlocked` kilit ekranı kalkmadan gelir (ölçüldü: ada penceresi ~0,25 sn örtülü kaldı); hareket
-            // örtülüyken başlarsa ilk kısmı görünmez ve gecikmiş görünür. Pencere görünür olduğu an başlar.
-            UnlockVisibilityGate(window: controller.panel) { [weak controller] in
-                controller?.model.send(.noticeRequested(.unlocked))
-            }
+        guard isStarted, environment.preferences.unlockNotices, unlockGate == nil,
+              unlockCooldown.allows(at: .now), let controller = primaryController else { return }
+        let gate = UnlockVisibilityGate(window: controller.panel, canPresent: { [weak self] in
+            guard let self, !self.environment.lifecycle.sessionInactive,
+                  let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+                  session[kCGSessionOnConsoleKey as String] as? Bool == true else { return false }
+            // The wake event can arrive while the login window still owns the screen.
+            return session["CGSSessionScreenIsLocked"] as? Bool != true
+        }) { [weak self, weak controller] visible in
+            guard let self else { return }
+            self.unlockGate = nil
+            guard visible, self.isStarted, self.environment.preferences.unlockNotices, let controller,
+                  self.controllers[controller.screen.id] === controller,
+                  self.unlockCooldown.consume(at: .now) else { return }
+            controller.model.send(.noticeRequested(.unlocked))
+            LifecycleLog.note("unlock: geri bildirim istendi")
         }
+        unlockGate = gate
+        gate.start()
     }
 
-    /// Kilit açılma yolunun teşhisi: makine durumu ve panel görünürlüğü, tetikten sonra üç anda.
-    private func traceUnlock(_ stage: String) {
-        for (id, controller) in controllers {
-            let m = controller.model.machine
-            LifecycleLog.note("unlock[\(stage)] ekran \(id): sunum=\(String(describing: m.presentation)) bildirim=\(String(describing: m.notice)) tamEkran=\(m.context.isFullscreen) panel görünür=\(controller.panel.isVisible) occlusion=\(controller.panel.occlusionState.rawValue) alpha=\(controller.panel.alphaValue)")
-        }
-        guard stage == "tetik" else { return }
-        unlockTraceTask?.cancel()
-        unlockTraceTask = Task { @MainActor [weak self] in
-            for (delay, label) in [(0.25, "+0,25 sn"), (0.8, "+1,05 sn"), (0.7, "+1,75 sn")] {
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                self?.traceUnlock(label)
-            }
-            self?.unlockTraceTask = nil
-        }
+    private func cancelUnlockVisibilityWait() {
+        unlockGate?.cancel()
+        unlockGate = nil
     }
 
     /// Ekran kilitlendi: yarım kalan kilit açılma geri bildirimi iptal edilir, açık ada kapanır.
-    /// Debounce sıfırlanır; "kilitle → hemen aç" çifti ikinci animasyonu yutmaz (çift bildirim yine engellenir).
     private func handleLock() {
-        unlockTraceTask?.cancel()
-        unlockTraceTask = nil
-        unlockGates.forEach { $0.cancel() }
-        unlockGates.removeAll()
-        lastUnlockTime = .distantPast
+        cancelUnlockVisibilityWait()
         broadcast(.systemLocked)
     }
 
@@ -287,10 +274,13 @@ final class IslandCoordinator {
             env.system.recover()
             env.focusTimer.reconcileDeadline()
             self?.reconcileScreens()
+            self?.triggerUnlockNotice()
         }
         env.lifecycle.onClockChange = { env.focusTimer.reconcileDeadline() }
         env.lifecycle.onUnlock = { [weak self] in
-            self?.triggerUnlockNotice()
+            // A wake may already be waiting for this same screen to become available.
+            if let gate = self?.unlockGate { gate.checkVisibility() }
+            else { self?.triggerUnlockNotice() }
         }
         env.lifecycle.onLock = { [weak self] in
             self?.handleLock()
@@ -445,6 +435,7 @@ final class IslandCoordinator {
 
     private func applyPreferences() {
         let prefs = environment.preferences
+        if !prefs.unlockNotices { cancelUnlockVisibilityWait() }
         environment.quitOnClose.configure(enabled: prefs.quitOnLastWindowClose)
         environment.dockPreviews.configure(enabled: prefs.dockWindowPreviews)
         environment.system.privateEnabled = prefs.systemPrivateSensors
@@ -490,43 +481,56 @@ final class IslandCoordinator {
     }
 }
 
-/// Pencere görünür olduğunda bir kez çalışır: zaten görünürse hemen; değilse örtülme olayını bekler (yoklama yok).
-/// Olay gelmezse en çok 0,6 sn sonra yine çalışır, böylece geri bildirim hiç kaybolmaz.
+/// Wait for the window to become visible, not for a guessed login-animation delay.
 @MainActor
-private final class UnlockVisibilityGate {
-    private var action: (() -> Void)?
+final class UnlockVisibilityGate {
+    private(set) weak var window: NSWindow?
+    private let canPresent: () -> Bool
+    private var action: ((Bool) -> Void)?
     private var observer: NSObjectProtocol?
-    private var fallback: Task<Void, Never>?
-    private let started = CACurrentMediaTime()
+    private var timeout: Task<Void, Never>?
 
-    init(window: NSWindow, action: @escaping () -> Void) {
+    init(window: NSWindow, canPresent: @escaping () -> Bool, action: @escaping (Bool) -> Void) {
+        self.window = window
+        self.canPresent = canPresent
         self.action = action
-        guard !window.occlusionState.contains(.visible) else { fire("zaten görünür"); return }
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window,
-                                                          queue: .main) { [weak self, weak window] _ in
-            MainActor.assumeIsolated {
-                if window?.occlusionState.contains(.visible) == true { self?.fire("görünür oldu") }
-            }
+    }
+
+    func start() {
+        guard let window, action != nil, observer == nil else { return }
+        checkVisibility()
+        guard action != nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                                          object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkVisibility() }
         }
-        fallback = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            self?.fire("süre doldu")
+        // No periodic wakeups. If the window never appears, abandon the request;
+        // a later unlock can still trigger it because no cooldown was consumed.
+        timeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            self.checkVisibility()
+            self.finish(visible: false)
         }
     }
 
-    private func fire(_ reason: String) {
+    func checkVisibility() {
+        guard action != nil, let window, window.isVisible, window.occlusionState.contains(.visible),
+              canPresent() else { return }
+        finish(visible: true)
+    }
+
+    private func finish(visible: Bool) {
         guard let action else { return }
-        LifecycleLog.note(String(format: "unlock: animasyon başladı (%@, +%.0f ms)", reason, (CACurrentMediaTime() - started) * 1000))
         cancel()
-        action()
+        action(visible)
     }
 
     func cancel() {
         action = nil
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        fallback?.cancel()
-        fallback = nil
+        timeout?.cancel()
+        timeout = nil
     }
 }

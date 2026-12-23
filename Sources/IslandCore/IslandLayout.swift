@@ -166,8 +166,9 @@ public enum IslandLayoutEngine {
     /// Bildirimde kanatlar biraz daha açılır ve çentiğin altında bir açıklama satırı belirir.
     public static let noticeWingExtra: CGFloat = 52
     public static let noticeCaptionHeight: CGFloat = 26
-    /// Kilit açılma geri bildirimi: normal bildirimden geniş, açıklama satırı yok; sembol ortada.
-    public static let unlockWingExtra: CGFloat = 64
+    // Leave a visible swell even when the media wings are already open.
+    private static let unlockWingExtra: CGFloat = 22
+    private static let unlockHeightExtra: CGFloat = 10
 
     public static let restTopRadius: CGFloat = 6
     public static let restBottomRadius: CGFloat = 12
@@ -479,10 +480,9 @@ public enum IslandLayoutEngine {
                             top: restTopRadius, bottom: restBottomRadius, elevation: 0)
             }
             if notice == .unlocked {
-                // Kilit açılma: çentik yalnızca yatay genişler, dikey büyümez. Fiziksel donanımın
-                // doğal uzantısı gibi görünmesi için yükseklik çentik bandında kalır.
-                return make(CGSize(width: notch.width + (wing + unlockWingExtra) * 2, height: restHeight),
-                            top: restTopRadius, bottom: restBottomRadius, elevation: 0)
+                return make(CGSize(width: max(notch.width + (wing + unlockWingExtra) * 2, isPill ? pillIdle.width + 24 : 0),
+                                   height: max(restHeight, isPill ? pillIdle.height : 0) + unlockHeightExtra),
+                            top: restTopRadius, bottom: restBottomRadius + 3, elevation: 0)
             }
             return make(CGSize(width: notch.width + (wing + noticeWingExtra) * 2, height: notch.height + noticeCaptionHeight),
                         top: restTopRadius + 2, bottom: 20, elevation: 0)
@@ -496,6 +496,17 @@ public enum IslandLayoutEngine {
             return make(expandedSize(for: tab, metrics: metrics),
                         top: expandedShoulder(for: metrics), bottom: expandedCorner(for: metrics), elevation: openElevation)
         }
+    }
+
+    /// Keep the glyph clear of the camera and near the inner half of the wing:
+    /// the moving mask reveals it early without animating its layout.
+    public static func unlockIconOffset(for metrics: NotchMetrics) -> CGFloat {
+        guard metrics.style == .notch else { return 0 }
+        return -(metrics.notchSize.width / 2 + wingWidth(for: metrics) / 2)
+    }
+
+    public static func unlockIconSize(for metrics: NotchMetrics) -> CGFloat {
+        min(metrics.notchSize.height * 0.48, 18).rounded()
     }
 
     /// Görsel pencerenin sabit boyutu: her görünümü, gölgesini ve yay aşımını kırpmadan taşır.

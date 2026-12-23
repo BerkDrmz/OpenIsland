@@ -320,7 +320,7 @@ final class NoticeContentView: FlippedView, IslandContentView {
             trailing = TextLabel(text, font: Fonts.numeric, color: NSColor(color), alignment: .right)
         case .symbol(let name):
             trailing = SymbolView(name, size: 11, weight: .semibold, color: Palette.secondary)
-        case .waveformLayer:
+        case .none, .waveformLayer:
             trailing = nil
         }
         caption.set(p.caption)
@@ -481,73 +481,58 @@ final class AudioNoticeContentView: FlippedView, IslandContentView {
     }
 }
 
-/// Kilit açılma geri bildirimi: sembol sol kanadın ortasında, adanın genişlemesiyle aynı yayla kayar; kilit
-/// genişlemenin tepesinde açılır (`lock.fill` → `lock.open.fill`).
+/// The shell mask reveals a fixed glyph. The system symbol transition does
+/// not need a second display link or per-frame AppKit layout.
 final class UnlockContentView: FlippedView, IslandContentView {
     private let model: IslandViewModel
     private let symbol: SymbolView
-    private var expansion = Spring(0)
-    private var unlock = Spring(0)
-    private var isUnlocked = false
-    private lazy var driver = FrameDriver(view: self) { [weak self] dt in
-        guard let self else { return false }
-        self.expansion.step(dt); self.unlock.step(dt)
-        self.needsLayout = true
-        return self.expansion.isActive || self.unlock.isActive
-    }
+    private var swap: Task<Void, Never>?
 
     init(model: IslandViewModel) {
         self.model = model
-        let size = min(model.metrics.notchSize.height * 0.48, 18).rounded()
-        symbol = SymbolView("lock.fill", size: size, weight: .medium)
+        symbol = SymbolView("lock.fill", size: IslandLayoutEngine.unlockIconSize(for: model.metrics), weight: .medium)
         super.init(frame: .zero)
-        symbol.wantsLayer = true
         addSubview(symbol)
         setAccessibilityElement(true)
-        setAccessibilityRole(.group)
+        setAccessibilityRole(.image)
         setAccessibilityLabel("Kilit açıldı")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
+    deinit { swap?.cancel() }
+
     func fittingFrameSize(canvas: CGSize, metrics: NotchMetrics) -> CGSize {
         IslandLayoutEngine.layout(for: .notice(.unlocked), metrics: metrics).size
     }
 
-    func refresh() {}
+    func refresh() {
+        symbol.setConfiguration(size: IslandLayoutEngine.unlockIconSize(for: model.metrics), weight: .medium)
+        needsLayout = true
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil, expansion.target == 0 else { return }
-        let style = AppMotion.effectiveStyle(model.motionStyle)
-        expansion.animate(to: 1, spec: AppMotion.morph(from: .idle, to: .notice(.unlocked), style: style))
-        unlock.animate(to: 1, spec: style == .reduced ? SpringSpec(response: 0.12, damping: 1, delay: 0.18)
-                                                      : SpringSpec(response: 0.16, damping: 0.85, delay: 0.18))
-        driver.start()
+        swap?.cancel()
+        swap = nil
+        guard window != nil, symbol.symbolName == "lock.fill" else { return }
+        swap = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(UnlockFeedback.symbolDelay))
+            guard !Task.isCancelled, let self else { return }
+            self.swap = nil
+            guard self.model.presentation == .notice(.unlocked) else { return }
+            self.symbol.set("lock.open.fill", animated: AppMotion.effectiveStyle(self.model.motionStyle) != .reduced)
+        }
     }
 
     override func layout() {
         super.layout()
-        let metrics = model.metrics
-        let layout = IslandLayoutEngine.layout(for: .notice(.unlocked), metrics: metrics)
-        let wingWidth = max((layout.size.width - metrics.notchSize.width) / 2, 0)
-        let visibleWing = max(wingWidth * expansion.value - layout.topCornerRadius, 0)
-        let centerX = bounds.midX - (metrics.notchSize.width / 2 + visibleWing / 2)
-        if unlock.value > 0.01 && !isUnlocked {
-            isUnlocked = true
-            symbol.set("lock.open.fill", animated: model.motionStyle != .reduced)
-        }
-        let reduced = AppMotion.effectiveStyle(model.motionStyle) == .reduced
-        let scale = reduced ? 1 : 0.7 + 0.3 * unlock.value
-        symbol.layer?.opacity = Float(0.6 + 0.4 * unlock.value)
-        let s = symbol.layoutSize
-        symbol.frame = symbol.drawingFrame(centeredIn: CGRect(x: centerX - s.width / 2, y: 0, width: s.width, height: bounds.height))
-        if let l = symbol.layer {
-            l.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            l.position = CGPoint(x: symbol.frame.midX, y: symbol.frame.midY)
-            l.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
-        }
+        let centerX = bounds.midX + IslandLayoutEngine.unlockIconOffset(for: model.metrics)
+        // Stable across both glyph sizes; NSImageView centers the symbol.
+        let side = IslandLayoutEngine.unlockIconSize(for: model.metrics) + 10
+        let frame = CGRect(x: centerX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        if symbol.frame != frame { symbol.frame = frame }
     }
 }
 

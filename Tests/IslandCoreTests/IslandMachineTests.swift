@@ -288,21 +288,65 @@ struct IslandMachineTests {
     }
 
     @Test func unlockNoticeTimingAndLayoutAreTailoredForFaceIDStyle() {
-        let unlock = IslandNotice.unlocked.duration
-        let color = IslandNotice.colorPicked(hex: "#FFFFFF").duration
-        let airPods = IslandNotice.audioOutput(name: "AirPods", kind: .airPodsPro, connected: true).duration
-        #expect(unlock == NoticeTiming.unlock)
-        #expect(unlock >= 0.6 && unlock < airPods, "Kilit açılma: kısa sistem geri bildirimi (≥ 0,6 sn sembol geçişi için), aygıt bildiriminden kısa")
-        _ = color
+        #expect((0.15...0.20).contains(UnlockFeedback.symbolDelay))
+        #expect((0.80...1.00).contains(UnlockFeedback.openHold))
+        #expect(IslandNotice.unlocked.duration == UnlockFeedback.symbolDelay + UnlockFeedback.openHold)
+        #expect(UnlockFeedback.springResponse == 0.4)
+        #expect(UnlockFeedback.springDamping == 0.72)
 
-        let notch = NotchMetrics(notchSize: .init(width: 185, height: 33.5), style: .notch, scale: 2)
-        let layout = IslandLayoutEngine.layout(for: .notice(.unlocked), metrics: notch)
-        #expect(layout.topInset == 0, "Kilit açılma doğrudan ekran tavanına bağlı")
-        #expect(layout.elevation == 0, "Donanım çentiği etrafında hale oluşmamalı")
-        #expect(layout.size.height == notch.notchSize.height - notch.restHeightTrim, "Dikeyde büyümez; yükseklik çentikle aynı (yarım piksel kırpılmış)")
-        let standardNotice = IslandLayoutEngine.layout(for: .notice(.colorPicked(hex: "#FFFFFF")), metrics: notch)
-        #expect(layout.size.width > standardNotice.size.width, "Yatayda standart bildirimden daha geniş açılır")
-        #expect(layout.size.height < standardNotice.size.height, "Standart bildirim gibi açıklama satırı içermez")
+        for notch in [
+            NotchMetrics(notchSize: .init(width: 185, height: 33.5), style: .notch, scale: 2),
+            NotchMetrics(notchSize: .init(width: 210, height: 29), style: .notch, scale: 1),
+            NotchMetrics(notchSize: .init(width: 110, height: 22), style: .pill, floatOffset: 5, scale: 1)
+        ] {
+            let entry = IslandLayoutEngine.layout(for: .idle, metrics: notch)
+            let media = IslandLayoutEngine.layout(for: .compact(.media), metrics: notch)
+            let layout = IslandLayoutEngine.layout(for: .notice(.unlocked), metrics: notch)
+            #expect(layout.topInset == entry.topInset)
+            #expect(layout.size.height > max(entry.size.height, media.size.height))
+            #expect(layout.size.width >= max(entry.size.width, media.size.width) + 40, "Swell must stay visible with media already playing")
+            let offset = IslandLayoutEngine.unlockIconOffset(for: notch)
+            let iconRadius = IslandLayoutEngine.unlockIconSize(for: notch) / 2
+            if notch.style == .notch {
+                #expect(layout.elevation == 0)
+                #expect(-offset - iconRadius > notch.notchSize.width / 2, "Icon must clear the physical camera")
+                #expect(-offset + iconRadius < layout.size.width / 2 - layout.topCornerRadius)
+            } else {
+                #expect(offset == 0, "Center the glyph when there is no physical notch")
+            }
+        }
+    }
+
+    @Test func unlockCooldownCoalescesStartupWakeAndUnlockWithoutSliding() {
+        var cooldown = UnlockFeedback.Cooldown()
+        let launch = ContinuousClock.now
+        let accepted = [0, 10, 1999, 2000, 60_000].map {
+            cooldown.consume(at: launch.advanced(by: .milliseconds($0)))
+        }
+        #expect(accepted == [true, false, false, true, true])
+    }
+
+    @Test func unlockDoesNotRestartOrAlterUnderlyingLiveActivity() {
+        let activities: [(IslandEvent, CompactActivity)] = [
+            (.mediaPlaybackChanged(isPlaying: true), .media),
+            (.transferActiveChanged(isActive: true), .transfer),
+            (.timerRunningChanged(isRunning: true), .timer)
+        ]
+        for (event, activity) in activities {
+            var machine = IslandMachine()
+            machine.send(event)
+            #expect(machine.presentation == .compact(activity))
+            guard case let .schedule(.noticeDismiss, token, _)? = machine.send(.noticeRequested(.unlocked)).first else {
+                Issue.record("Missing unlock dismissal")
+                continue
+            }
+            #expect(machine.presentation == .notice(.unlocked))
+            let duplicate = machine.send(.noticeRequested(.unlocked))
+            #expect(duplicate.isEmpty)
+            #expect(machine.restingActivity == activity)
+            machine.send(.timerFired(.noticeDismiss, token: token))
+            #expect(machine.presentation == .compact(activity))
+        }
     }
 
     @Test func lockingCancelsInFlightUnlockNoticeAndItsTimer() {

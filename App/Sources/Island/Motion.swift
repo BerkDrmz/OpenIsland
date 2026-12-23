@@ -59,6 +59,8 @@ enum AppMotion {
         }
     }
 
+    private static let unlock = SpringSpec(response: UnlockFeedback.springResponse, damping: UnlockFeedback.springDamping)
+
     static func morph(from old: IslandPresentation, to new: IslandPresentation, style: MotionStyle) -> SpringSpec {
         if style == .reduced { return reduced }
         let lively = style == .expressive
@@ -66,6 +68,7 @@ enum AppMotion {
         case (.expanded, .expanded): return resize(style: style)
         case (_, .expanded), (_, .dropTarget): return panelOpening(style)
         case (.expanded, _), (.dropTarget, _): return panelClosing(style)
+        case (_, .notice(.unlocked)): return unlock
         case (_, .hud), (.hud, _): return hud
         case (_, .notice): return lively ? livelyNotice : notice
         case (.notice, _): return lively ? livelyCollapse : collapse

@@ -198,6 +198,8 @@ private struct StorageSection: View {
                     }
                 }
                 Spacer(minLength: 8)
+                Button { StorageCleanupWindow.shared.show() } label: { Image(systemName: "sparkles") }
+                    .help("Depolama temizliğini aç").accessibilityLabel("Depolama temizliğini aç")
                 Button { system.refreshStorage() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Depolama bilgisini yenile").accessibilityLabel("Depolama bilgisini yenile")
                 Button {

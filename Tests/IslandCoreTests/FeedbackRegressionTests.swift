@@ -184,7 +184,7 @@ struct FeedbackRegressionTests {
         #expect(machine.presentation == .idle)
     }
 
-    @Test func feedbackKeepsNotchTopAndHeightAcrossScales() {
+    @Test func feedbackKeepsNotchTopAndUsesOnlyItsIntendedHeightAcrossScales() {
         for height in [28.0, 32, 33.5, 38] {
             for scale in [1.0, 2] {
                 let metrics = NotchMetrics(notchSize: .init(width: 185, height: height), style: .notch, scale: scale)
@@ -192,7 +192,11 @@ struct FeedbackRegressionTests {
                 for notice in [IslandNotice.unlocked, .audioOutput(name: "Long device name", kind: .headphones, connected: true)] {
                     let layout = IslandLayoutEngine.layout(for: .notice(notice), metrics: metrics)
                     #expect(layout.topInset == idle.topInset)
-                    #expect(layout.size.height == idle.size.height)
+                    if notice == .unlocked {
+                        #expect(layout.size.height == metrics.compactHeight + 10)
+                    } else {
+                        #expect(layout.size.height == idle.size.height)
+                    }
                     #expect(layout.elevation == 0)
                     #expect(layout.size.width <= IslandLayoutEngine.canvasSize(for: metrics).width)
                 }

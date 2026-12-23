@@ -403,6 +403,7 @@ private final class StorageSectionView: FlippedView {
     private var diskLabel = IconLabelView("", symbol: "internaldrive")
     private let refresh: PlainButton
     private let settings: PlainButton
+    private let cleanup = PlainButton { StorageCleanupWindow.shared.show() }
     private let bar = LevelBarView()
     private let usage = TextLabel("", font: Fonts.numericSmall)
     private let free = TextLabel("", font: Fonts.numericSmall, color: Palette.secondary)
@@ -429,7 +430,8 @@ private final class StorageSectionView: FlippedView {
         picker.setAccessibilityLabel("Disk")
         picker.setAccessibilityHelp("Dahili veya harici disk seç")
         for (button, symbol, label) in [(refresh, "arrow.clockwise", "Depolama bilgisini yenile"),
-                                        (settings, "arrow.up.forward.square", "macOS Depolama ayarlarını aç")] {
+                                        (settings, "arrow.up.forward.square", "macOS Depolama ayarlarını aç"),
+                                        (cleanup, "sparkles", "Depolama temizliğini aç")] {
             let icon = SymbolView(symbol, size: 11, color: Palette.primary)
             button.addSubview(icon)
             button.toolTip = label
@@ -442,7 +444,7 @@ private final class StorageSectionView: FlippedView {
         usageGroup.setAccessibilityElement(true)
         usageGroup.setAccessibilityRole(.unknown)
         usageGroup.contentHeight = TextMetrics.lineHeight(for: Fonts.numericSmall)
-        [header, picker, diskLabel, refresh, settings, usageGroup, loading].forEach(addSubview)
+        [header, picker, diskLabel, refresh, settings, cleanup, usageGroup, loading].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -501,9 +503,9 @@ private final class StorageSectionView: FlippedView {
             let s = diskLabel.fittingSize
             diskLabel.frame = CGRect(x: x, y: (rowH - s.height) / 2, width: s.width, height: s.height)
         }
-        // Sağda iki düğme (SwiftUI düz düğmeleri: simge boyutu kadar, aralarında 8 pt).
+        // Sağ hizalı depolama işlemleri.
         var right = bounds.width
-        for button in [settings, refresh] {
+        for button in [settings, refresh, cleanup] {
             guard let icon = button.subviews.first as? SymbolView else { continue }
             let s = icon.layoutSize
             right -= s.width

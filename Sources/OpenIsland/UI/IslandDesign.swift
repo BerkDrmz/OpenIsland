@@ -115,6 +115,8 @@ enum IslandMotion {
     static let livelyResize = Animation.spring(response: 0.26, dampingFraction: 0.95, blendDuration: 0.06)
     static let naturalResize = Animation.spring(response: 0.28, dampingFraction: 0.95, blendDuration: 0.08)
 
+    private static let unlock = Animation.spring(response: UnlockFeedback.springResponse, dampingFraction: UnlockFeedback.springDamping)
+
     static func morph(from old: IslandPresentation, to new: IslandPresentation, style: MotionStyle) -> Animation {
         if style == .reduced { return reduced }
         let lively = style == .expressive
@@ -122,6 +124,7 @@ enum IslandMotion {
         case (.expanded, .expanded): return resize(style: style)
         case (_, .expanded), (_, .dropTarget): return lively ? livelyExpand : expand
         case (.expanded, _), (.dropTarget, _): return lively ? livelyCollapse : collapse
+        case (_, .notice(.unlocked)): return unlock
         case (_, .hud), (.hud, _): return hud
         case (_, .notice): return lively ? livelyNotice : notice
         case (.notice, _): return lively ? livelyCollapse : collapse

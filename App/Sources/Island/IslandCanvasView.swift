@@ -392,6 +392,9 @@ final class IslandCanvasView: NSView {
             // Incoming content starts with its shell, not during construction.
             let visible = key.isExpanded ? surfacePresentation.isExpanded : surfacePresentation == .dropTarget
             slot.begin(visible: visible, animated: false, spec: nil)
+        } else if key == .unlocked {
+            // Let the shell itself reveal the closed glyph in the first frames.
+            slot.begin(visible: true, animated: false, spec: nil)
         } else {
             slot.begin(visible: true, animated: animated, spec: AppMotion.contentIn(style))
         }
@@ -585,7 +588,7 @@ enum ContentKey: Equatable {
 
     var usesLightweightReveal: Bool {
         if case .compact = self { return true }
-        return usesPanelReveal
+        return usesPanelReveal || self == .unlocked
     }
 }
 

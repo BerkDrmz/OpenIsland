@@ -65,13 +65,39 @@ public enum AudioOutputKind: Sendable, Equatable, Hashable {
     case builtIn, airPods, airPodsPro, airPodsMax, headphones, display, airPlay, external, bluetooth
 }
 
-/// Geçici bildirimlerin ekranda kalma süreleri — tek kaynak. Süre, okunacak içerik miktarına ve bilginin
-/// önemine göre seçilir; hiçbir görünüm veya servis kendi süresini tanımlamaz.
+/// Shared timing and spring parameters for both native notch renderers.
+public enum UnlockFeedback {
+    public static let symbolDelay: TimeInterval = 0.18
+    public static let openHold: TimeInterval = 0.90
+    public static let springResponse = 0.4
+    public static let springDamping = 0.72
+
+    /// Shared by startup, wake and unlock. Continuous time advances through sleep
+    /// and is unaffected by changes to the wall clock.
+    public struct Cooldown: Sendable {
+        private var lastPresentation: ContinuousClock.Instant?
+
+        public init() {}
+
+        public func allows(at now: ContinuousClock.Instant) -> Bool {
+            lastPresentation.map { $0.duration(to: now) >= .seconds(2) } ?? true
+        }
+
+        @discardableResult
+        public mutating func consume(at now: ContinuousClock.Instant) -> Bool {
+            guard allows(at: now) else { return false }
+            lastPresentation = now
+            return true
+        }
+    }
+}
+
+/// Geçici bildirimlerin ekranda kalma süreleri — tek kaynak.
 public enum NoticeTiming {
     /// Tek bakışlık onay ("Renk kopyalandı").
     public static let glance: TimeInterval = 1.4
     /// Kilit açılma geri bildirimi: genişleme + sembol geçişi + kısa tutma + kapanma.
-    public static let unlock: TimeInterval = 1.1
+    public static let unlock: TimeInterval = UnlockFeedback.symbolDelay + UnlockFeedback.openHold
     /// Aygıt adı + durum ("AirPods Pro · Bağlandı", "AirDrop ile gönderildi").
     public static let brief: TimeInterval = 1.8
     /// Parça değişimi: kapak + ad + sanatçı kısa görünür, sonra kompakt medyaya döner.
@@ -539,6 +565,8 @@ public struct IslandMachine: Sendable, Equatable {
 
         case .noticeRequested(let notice):
             guard !context.isFullscreen || notice.isUrgent else { return [] }
+            // A request already on screen must not extend or restart the same sequence.
+            if notice == .unlocked, self.notice == .unlocked { return [] }
             if notice == .unlocked, case .audioOutput(_, _, true) = self.notice {
                 pendingConnectionNotice = self.notice
             }

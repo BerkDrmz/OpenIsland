@@ -15,6 +15,7 @@ struct NoticePresentation {
     }
 
     enum Trailing {
+        case none
         case value(String, Color)
         case symbol(String)
         /// Kalıcı dalga biçimi katmanı bu yuvada çizilir.
@@ -126,11 +127,11 @@ struct NoticePresentation {
             bannerText = caption
         case .unlocked:
             leading = .symbol("lock.open.fill", IslandPalette.primary)
-            trailing = .symbol("checkmark")
-            caption = "Kilit açıldı"
-            showsInExpandedIsland = true
+            trailing = .none
+            caption = ""
+            showsInExpandedIsland = false
             bannerSymbol = "lock.open.fill"
-            bannerText = caption
+            bannerText = ""
         }
     }
 }
@@ -205,7 +206,7 @@ struct NoticeView: View {
             Image(systemName: name)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(IslandPalette.secondary)
-        case .waveformLayer:
+        case .none, .waveformLayer:
             EmptyView()
         }
     }
@@ -323,69 +324,31 @@ extension Color {
 
 // MARK: - Kilit açılma geri bildirimi
 
-/// iPhone'daki Face ID başarı geri bildirimine benzer kilit sembolü geçişi (`lock.fill` → `lock.open.fill`).
-///
-/// Düzen: sembol **sol kanadın ortasında** durur. Adanın merkezi donanım çentiğinin arkasındadır (orada ekran
-/// pikseli yok); merkeze konan sembol fiziksel ekranda görünmezdi. Açıklama satırı yok; çentik yalnızca yatay
-/// genişleyerek fiziksel donanımın doğal uzantısı gibi görünür.
-///
-/// Senkron: sembolün konumu, adanın genişlemesiyle **aynı yay** (`IslandMotion.morph`) ile sürülen `expansion`
-/// değerinden hesaplanır; sembol her karede adanın o anki görünen sol kanadının ortasındadır (çentiğin
-/// arkasından kanatla birlikte çıkar). Kilidin açılma geçişi de genişlemenin tepe noktasında biter.
+/// Donanım çentiğinde sol kanat, çentiksiz ekranda merkez. Hareketli gövde maskesi sabit
+/// simgeyi açığa çıkarır; ikinci bir yerleşim animasyonu veya görünür metin gerekmez.
 struct UnlockNoticeView: View {
     let metrics: NotchMetrics
-    /// Adanın dinlenmeden tam genişliğe ilerleyişi (0…1); yüzeyi büyüten yayla birlikte animasyonlanır.
-    @State private var expansion: CGFloat = 0
     @State private var isUnlocked = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.islandMotionStyle) private var motionStyle
 
-    /// Kilit, genişlemeyle aynı anda açılmaya başlar ve daha kısa bir yayla genişlemeyle birlikte oturur
-    /// (ölçüm: genişleme ~0,2 sn'de tepeye varır; kilit ~0,35 sn'de açık görünüyordu).
-    private static let unlockDelay: Duration = .milliseconds(180)
-
     var body: some View {
         let layout = IslandLayoutEngine.layout(for: .notice(.unlocked), metrics: metrics)
-        let wingWidth = max((layout.size.width - metrics.notchSize.width) / 2, 0)
-        // Görünen siyah gövde, üst kulaklar (içbükey köşeler) yüzünden dış kenardan `topCornerRadius` içeridedir.
-        let visibleWing = max(wingWidth * expansion - layout.topCornerRadius, 0)
-        let symbolX = -(metrics.notchSize.width / 2 + visibleWing / 2)
-
-        ZStack {
-            lockSymbol.offset(x: symbolX) // yalnızca sol kanat: medya kapağıyla aynı yan
-        }
-        .frame(width: layout.size.width, height: layout.size.height)
-        .task {
-            LifecycleLog.note("unlock-view: görünüm hazır reduceMotion=\(reduceMotion) boyut=\(Int(layout.size.width))x\(Int(layout.size.height)) kanat=\(Int(wingWidth))")
-            let style: MotionStyle = reduceMotion ? .reduced : motionStyle
-            withAnimation(IslandMotion.morph(from: .idle, to: .notice(.unlocked), style: style)) { expansion = 1 }
-            try? await Task.sleep(for: Self.unlockDelay) // görünüm kapanırsa görev iptal olur
-            guard !Task.isCancelled else { return }
-            if reduceMotion || motionStyle == .reduced {
-                // Hareketi Azalt: yay ve ölçek yok, yalnızca yumuşak geçiş.
-                withAnimation(.easeInOut(duration: 0.12)) { isUnlocked = true }
-            } else {
-                withAnimation(.spring(response: 0.16, dampingFraction: 0.85)) { isUnlocked = true }
-            }
-        }
-        .onChange(of: isUnlocked) { _, value in
-            LifecycleLog.note("unlock-view: isUnlocked=\(value)")
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Kilit açıldı")
-    }
-
-    private var lockSymbol: some View {
+        let reduced = reduceMotion || motionStyle == .reduced
         Image(systemName: isUnlocked ? "lock.open.fill" : "lock.fill")
-            .font(.system(size: symbolSize, weight: .medium))
+            .font(.system(size: IslandLayoutEngine.unlockIconSize(for: metrics), weight: .medium))
             .foregroundStyle(IslandPalette.primary)
-            .contentTransition(reduceMotion || motionStyle == .reduced ? .opacity : .symbolEffect(.replace.downUp.byLayer))
-            .scaleEffect(isUnlocked || reduceMotion || motionStyle == .reduced ? 1 : 0.7)
-            .opacity(isUnlocked ? 1 : 0.6)
-    }
-
-    /// Sembol boyutu çentik yüksekliğiyle orantılı; aşırı büyümez.
-    private var symbolSize: CGFloat {
-        min(metrics.notchSize.height * 0.48, 18).rounded()
+            .contentTransition(reduced ? .identity : .symbolEffect(.replace.downUp.byLayer))
+            .offset(x: IslandLayoutEngine.unlockIconOffset(for: metrics))
+            .frame(width: layout.size.width, height: layout.size.height)
+            .task {
+                try? await Task.sleep(for: .seconds(UnlockFeedback.symbolDelay))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduced ? nil : .spring(response: 0.16, dampingFraction: 0.85)) {
+                    isUnlocked = true
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Kilit açıldı")
     }
 }

@@ -144,7 +144,7 @@ private struct IslandStateContent: View {
 
             case .notice(.unlocked):
                 UnlockNoticeView(metrics: metrics)
-                    .transition(.islandReveal(motionStyle))
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.12))))
 
             case let .notice(.audioOutput(name, kind, connected)):
                 AudioConnectionNoticeView(name: name, kind: kind, connected: connected, metrics: metrics)
