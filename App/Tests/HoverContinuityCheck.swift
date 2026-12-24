@@ -245,6 +245,30 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // Esc closes under the pointer into `.peek(.media)`. Every tab hands the pulse to the wing along Music's path;
+        // it used to appear next to the notch and run outwards for every tab but Music.
+        check(!env.preferences.notchLight, "closed island does not rest in the wings by default")
+        source.publish(solidFixture: true, playing: true)
+        let mediaView = canvas.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? MediaLayersView }.first
+        for tab in [ExpandedTab.media, .nook, .notes] {
+            model.send(.selectTab(tab)); model.send(.pointerEntered)
+            let opened = await wait(1500) { model.presentation == .expanded(tab) && isAnimating() }
+            let settled = await wait(2500) { !isAnimating() }
+            check(opened && settled, "\(tab) did not open before Esc")
+            model.send(.escapePressed)
+            var gaps: [CGFloat] = []
+            let deadline = CACurrentMediaTime() + 0.45
+            while CACurrentMediaTime() < deadline {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard let pulse = mediaView?.layer?.sublayers?.first(where: { !($0.delegate is NSView) }), !pulse.isHidden, pulse.opacity > 0.02,
+                      let outline = (shape.presentation() ?? shape).path?.boundingBoxOfPath else { continue }
+                gaps.append(outline.maxX - pulse.frame.maxX)
+            }
+            check(model.presentation == .peek(.media), "\(tab): Esc under the pointer did not rest at the hovered wings")
+            check(gaps.count > 8 && gaps.allSatisfy { $0 < 45 }, "\(tab): Esc close does not carry the pulse along the edge: \(gaps.map { Int($0) })")
+            model.send(.pointerExited)
+            try? await Task.sleep(for: .milliseconds(500))
+        }
         try? await stream.stopCapture()
         let r: [String: Any] = ["checks": checks, "failures": failures]
         try! JSONSerialization.data(withJSONObject: r).write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
@@ -376,6 +400,9 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             let to: CGRect
             let outline: CAKeyframeAnimation
             let fade: CAKeyframeAnimation
+            /// The no-music close stops at the wings before the notch; its progress is measured to that stop.
+            var wings: CGSize?
+            var reach: CGSize { wings ?? to.size }
         }
 
         func pathAnimation() -> CAKeyframeAnimation? {
@@ -422,15 +449,27 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                   let expected = music.outline.values as? [CGPath] else {
                 check(false, "\(label): unavailable path samples"); return
             }
-            let count = min(actual.count, expected.count)
-            check(count > 20, "\(label): no intermediate geometry")
-            func fraction(_ bounds: CGRect, _ curve: Curve) -> CGPoint {
-                CGPoint(x: (bounds.width - curve.from.width) / (curve.to.width - curve.from.width),
-                        y: (bounds.height - curve.from.height) / (curve.to.height - curve.from.height))
+            // The stop at the wings lasts 1.6 spring responses.
+            let stop = AppMotion.panelClosing(AppMotion.effectiveStyle(model.motionStyle)).response * 1.6 - 1.0 / 240
+            let end = result.wings == nil ? min(result.outline.duration, music.outline.duration) : stop
+            check(actual.count > 20 && expected.count > 20, "\(label): no intermediate geometry")
+            // Invisible tail samples are dropped, so the two curves are read at the same time, not at the same index.
+            func size(_ curve: Curve, _ paths: [CGPath], at time: Double) -> CGRect {
+                let times = curve.outline.keyTimes!.map { $0.doubleValue * curve.outline.duration }
+                guard let i = times.firstIndex(where: { $0 >= time }), i > 0 else { return (time <= 0 ? paths.first! : paths.last!).boundingBoxOfPath }
+                let a = paths[i - 1].boundingBoxOfPath, b = paths[i].boundingBoxOfPath, k = (time - times[i - 1]) / (times[i] - times[i - 1])
+                return CGRect(x: 0, y: 0, width: a.width + (b.width - a.width) * k, height: a.height + (b.height - a.height) * k)
             }
-            check(zip(actual.prefix(count), expected.prefix(count)).allSatisfy { a, b in
-                let p = fraction(a.boundingBoxOfPath, result), q = fraction(b.boundingBoxOfPath, music)
-                return abs(p.x - q.x) < 0.00001 && abs(p.y - q.y) < 0.00001
+            func fraction(_ bounds: CGRect, _ curve: Curve) -> CGPoint {
+                CGPoint(x: (bounds.width - curve.from.width) / (curve.reach.width - curve.from.width),
+                        y: (bounds.height - curve.from.height) / (curve.reach.height - curve.from.height))
+            }
+            check((0..<Int(end * 240)).allSatisfy { i in
+                let time = Double(i) / 240
+                let p = fraction(size(result, actual, at: time), result), q = fraction(size(music, expected, at: time), music)
+                // 0.02 pt on the smallest travel; dropped samples can differ by at most 0.01 pt.
+                return abs(p.x - q.x) * abs(result.reach.width - result.from.width) < 0.05
+                    && abs(p.y - q.y) * abs(result.reach.height - result.from.height) < 0.05
             }, "\(label): intermediate outline progress differs from Music")
         }
         func exercise(_ tab: ExpandedTab, rest: IslandPresentation) async -> (Curve?, Curve?) {
@@ -457,8 +496,15 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                            "\(label): a separate shrink started during the pointer-exit grace")
             }
             _ = await wait(900) { pathAnimation() != nil }
+            // Without music the island still closes to the wings first, then tucks into the notch.
+            let passesWings = rest == .idle && AppMotion.effectiveStyle(model.motionStyle) != .reduced
             let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
-            let close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
+            var close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
+            if passesWings {
+                close?.wings = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics).size
+                check(model.presentation == .idle && model.machine.restingActivity == nil,
+                      "\(label): the visual rest changed the island state")
+            }
             let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park
                 && host(in: canvas)?.isDormant == true }
             check(closed, "\(label): close did not return to the same resting bounds")
@@ -537,19 +583,27 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             }
         }
         model.configure(.init(hoverExpandDelay: 0.25))
-        for rest in [IslandPresentation.idle, .compact(.media)] {
+        var playingClose: Curve?
+        for rest in [IslandPresentation.compact(.media), .idle] {
             // Drive compact-media geometry only; no Apple Events, no player
             // launch, and no change to the user's playback or audio.
-            if rest == .compact(.media) {
-                model.send(.mediaPlaybackChanged(isPlaying: true))
-                let compact = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
-                _ = await wait(2000) { pathAnimation() == nil && shape.path!.boundingBoxOfPath.size == compact.size }
+            model.send(rest == .idle ? .mediaSessionEnded : .mediaPlaybackChanged(isPlaying: true))
+            let size = IslandLayoutEngine.layout(for: rest, metrics: model.metrics).size
+            // The path's box includes sub-point curve rounding, so sizes are compared within a point.
+            let ready = await wait(2000) {
+                let box = shape.path!.boundingBoxOfPath.size
+                return pathAnimation() == nil && abs(box.width - size.width) < 1 && abs(box.height - size.height) < 1
             }
+            check(ready, "\(rest): resting outline not reached: \(shape.path!.boundingBoxOfPath.size) / \(size)")
             let (musicOpen, musicClose) = await exercise(.media, rest: rest)
+            if rest != .idle { playingClose = musicClose }
+            // The no-music close follows the playing close itself, not only the Music tab's own idle close.
+            let reference = AppMotion.effectiveStyle(model.motionStyle) == .reduced ? musicClose : playingClose
+            if rest == .idle { compare(musicClose, with: reference, label: "no music / media close") }
             for tab in ExpandedTab.allCases where tab != .media {
                 let (open, close) = await exercise(tab, rest: rest)
                 compare(open, with: musicOpen, label: "\(rest) / \(tab) open")
-                compare(close, with: musicClose, label: "\(rest) / \(tab) close")
+                compare(close, with: reference, label: "\(rest) / \(tab) close")
             }
         }
         model.cancelPendingEffects()

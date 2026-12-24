@@ -10,7 +10,8 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
     private let history: ClipboardHistory
     private let downloader: LinkDownloader
     private let list: ClipListView
-    private let searchBox = RoundedView(radius: Metrics.searchHeight / 2, fill: Palette.fill)
+    private let listTile: ClipListTile
+    private let searchBox = RoundedView(radius: Metrics.searchHeight / 2, fill: Glass.button)
     private let searchIcon = SymbolView("magnifyingglass", size: 10, weight: .medium, color: Palette.secondary)
     private let search = NSTextField()
     private let clear: PillButton
@@ -32,8 +33,9 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         self.history = history
         self.downloader = downloader
         list = ClipListView(history: history, preferences: preferences)
+        listTile = ClipListTile(list: list)
         clear = PillButton(nil, symbol: "trash") { history.clear() }
-        download = PillButton("İndir", symbol: "arrow.down.circle") {}
+        download = PillButton("", symbol: "arrow.down") {}
         addPending = PillButton("Yeni kopyayı ekle") { history.addPendingCopy() }
         pasteSettings = PillButton("İzin ayarı") { NSWorkspace.shared.open(PermissionsCenter.Pane.pasteboard.url) }
         downloadView = LinkDownloadView(downloader: downloader)
@@ -55,7 +57,6 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         clear.setAccessibilityLabel("Geçmişi temizle")
         clear.toolTip = "Geçmişi temizle (sabitlenenler kalır)"
         clear.setAccessibilityHelp("Sabitlenen kayıtlar kalır")
-        clear.symbolColor = Palette.secondary
         download.toolTip = "Bağlantıdan video veya ses indir"
         download.setAccessibilityLabel("Bağlantıdan indir")
         download.action = { [weak self] in self?.setShowsDownload(true) }
@@ -63,14 +64,13 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         pasteSettings.setAccessibilityLabel("Pano izin ayarını aç")
         pasteSettings.toolTip = "\"Her zaman izin ver\" seçilirse macOS bir daha sormaz"
         pasteSettings.setAccessibilityHelp("\"Her zaman izin ver\" seçilirse macOS bir daha sormaz")
-        for pill in [clear, download, addPending, pasteSettings] { pill.cornerRadius = Metrics.searchHeight / 2 }
+        for pill in [clear, download, addPending, pasteSettings] { pill.applyGlass(height: Metrics.searchHeight) }
         searchBox.isCapsule = true
         searchBox.stroke = (Palette.rim, 0.5)
-        for pill in [clear, download] { pill.rim = Palette.rim }
         downloadView.isHidden = true
         noResult.isHidden = true
         downloadView.onClose = { [weak self] in self?.setShowsDownload(false) }
-        [placeholder, searchBox, addPending, pasteSettings, clear, download, noResult, list, downloadView].forEach(addSubview)
+        [placeholder, searchBox, addPending, pasteSettings, clear, download, noResult, listTile, downloadView].forEach(addSubview)
     }
 
     /// Form ile geçmiş arasında geçiş (animasyonsuz, aynı alan). Sürmekte olan indirme etkilenmez.
@@ -112,7 +112,7 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         downloadView.isHidden = !showsDownload
         download.isHidden = showsDownload
         placeholder.isHidden = !(blocked || empty) || showsDownload
-        list.isHidden = blocked || empty || showsDownload || shown.isEmpty
+        listTile.isHidden = blocked || empty || showsDownload || shown.isEmpty
         searchBox.isHidden = blocked || empty || pending || showsDownload
         clear.isHidden = searchBox.isHidden || !history.hasUnpinned
         [addPending, pasteSettings].forEach { $0.isHidden = !pending || showsDownload }
@@ -143,7 +143,7 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         case .downloading: percent("", "İndiriliyor")
         case .finalizing: "Hazırlanıyor"
         case .installingEngine: percent("Motor ", "Motor")
-        default: "İndir"
+        default: ""
         }
         download.set(title: title)
         download.setAccessibilityValue(downloader.phase.isBusy ? title : nil)
@@ -172,7 +172,7 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         let w = bounds.width, row = Metrics.searchHeight, gap: CGFloat = 5
-        let dw = download.preferredWidth + 4
+        let dw = max(download.preferredWidth + 4, row)
         download.frame = CGRect(x: w - dw, y: 0, width: dw, height: row)
         var right = w - dw - gap
         if !clear.isHidden {
@@ -189,11 +189,32 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         pasteSettings.frame = CGRect(x: aw + gap, y: 0, width: pasteSettings.preferredWidth + 6, height: row)
         let top = row + Metrics.searchGap
         let area = CGRect(x: 0, y: top, width: w, height: bounds.height - top)
-        list.frame = area
+        listTile.frame = CGRect(x: 0, y: top, width: w, height: min(area.height, max(CGFloat(list.count), 1) * Metrics.rowHeight))
         noResult.frame = CGRect(x: Spacing.m, y: area.midY - noResult.lineHeight / 2, width: w - 2 * Spacing.m, height: noResult.lineHeight)
         placeholder.frame = addPending.isHidden ? bounds : area
         downloadView.frame = bounds
     }
+}
+
+/// Satırların ortak cam karosu; liste karonun yuvarlak köşelerinde kesilir. Az kayıtta karo satırlar kadar uzundur.
+@MainActor
+private final class ClipListTile: GlassTile {
+    let list: ClipListView
+
+    init(list: ClipListView) {
+        self.list = list
+        super.init(radius: 14)
+        list.wantsLayer = true
+        list.layer?.cornerRadius = 13.5
+        list.layer?.cornerCurve = .continuous
+        list.layer?.masksToBounds = true
+        addSubview(list)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
+
+    override func layout() { super.layout(); list.frame = bounds.insetBy(dx: 0.5, dy: 0) }
 }
 
 /// Sanallaştırılmış dikey liste (gösterge çubuğu yok). Satırlar 25 pt, bitişik.
@@ -233,6 +254,7 @@ private final class ClipListView: NSScrollView {
         layoutRows()
     }
 
+    var count: Int { items.count }
     func scrollToTop() { contentView.scroll(to: .zero); reflectScrolledClipView(contentView) }
     func copyFirst() { items.first.map { rows[$0.id]?.copyItem() } }
     /// "4 dk" gibi yaşlar yalnız panel açılırken tazelenir (dakikalık zamanlayıcı yok).
@@ -263,6 +285,7 @@ private final class ClipListView: NSScrollView {
             keep.insert(item.id)
             let row = rows[item.id] ?? dequeue(item)
             if row.frame != frame { row.frame = frame }
+            if row.showsSeparator != (index > 0) { row.showsSeparator = index > 0 }
         }
         for (id, row) in rows where !keep.contains(id) { row.removeFromSuperview(); rows[id] = nil; pool.append(row) }
     }
@@ -291,7 +314,15 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
     private let history: ClipboardHistory
     private let preferences: Preferences
     private var item: ClipItem?
-    private let icon = SymbolView("doc", size: 11, weight: .medium, color: Palette.secondary)
+    private let badge = SymbolBadge("doc", size: 9, fill: ClipRowView.fileColor)
+    private let hover = RoundedView(radius: 8, fill: Palette.clearWhite)
+    private let separator = SeparatorView()
+    private static let fileColor = NSColor(srgbRed: 0.36, green: 0.36, blue: 0.385, alpha: 1)
+    private static let linkColor = Glass.actionBlue
+    private static let textColor = NSColor(srgbRed: 0.6, green: 0.4, blue: 0.02, alpha: 1)
+    private static let codeColor = NSColor(srgbRed: 0.43, green: 0.345, blue: 0.8, alpha: 1)
+    private static let imageColor = NSColor(srgbRed: 0.13, green: 0.52, blue: 0.27, alpha: 1)
+    private static let codeFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
     private let thumbnail = DecorativeImageView()
     private let text = TextLabel("", font: Fonts.body)
     private let meta = TextLabel("", font: Fonts.caption2, color: Palette.secondary, alignment: .right)
@@ -309,7 +340,7 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
     init(history: ClipboardHistory, preferences: Preferences) {
         self.history = history
         self.preferences = preferences
-        super.init(radius: 8, fill: Palette.clearWhite)
+        super.init(radius: 0, fill: .clear)
         trash.addSubview(trashIcon)
         trash.setAccessibilityLabel("Geçmişten sil")
         trash.toolTip = "Geçmişten sil"
@@ -318,12 +349,11 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
         pin.isHidden = true
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
         thumbnail.wantsLayer = true
-        thumbnail.layer?.cornerRadius = 3
+        thumbnail.layer?.cornerRadius = 4
         thumbnail.layer?.masksToBounds = true
         thumbnail.layer?.contentsGravity = .resizeAspectFill
-        icon.setAccessibilityElement(false)
         meta.setAccessibilityElement(false)
-        [icon, thumbnail, text, meta, trash, pin].forEach(addSubview)
+        [separator, hover, badge, thumbnail, text, meta, trash, pin].forEach(addSubview)
         trash.action = { [weak self] in self?.delete() }
         pin.action = { [weak self] in self?.togglePin() }
         setAccessibilityElement(true)
@@ -335,6 +365,9 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
+    /// İlk satırın üstünde ayırıcı olmaz.
+    var showsSeparator = true { didSet { separator.isHidden = !showsSeparator } }
+
     func configure(_ item: ClipItem) {
         guard item != self.item else { return }
         let changed = self.item?.id != item.id
@@ -342,31 +375,34 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
         didResolveCleanLink = false
         cleanLink = nil
         if changed { resetWork?.cancel(); didCopy = false; isHovering = false }
-        var symbol = "doc", preview: NSImage?, label: String
+        var symbol = "doc.fill", color = Self.fileColor, font = Fonts.body, preview: NSImage?, label: String
         switch item.content {
         case .text(let value):
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             text.set(LinkDisplay.compact(trimmed) ?? Self.visiblePrefix(trimmed))
-            symbol = switch ClipboardRules.kind(of: trimmed) {
-            case .link: "link"
-            case .code: "chevron.left.forwardslash.chevron.right"
-            case .plain: "textformat"
+            switch ClipboardRules.kind(of: trimmed) {
+            case .link: symbol = "link"; color = Self.linkColor
+            case .code: symbol = "chevron.left.forwardslash.chevron.right"; color = Self.codeColor; font = Self.codeFont
+            case .plain: symbol = "textformat"; color = Self.textColor
             }
             label = trimmed
         case .image(let image):
             text.set(image.title)
             preview = history.thumbnail(for: image)
-            symbol = "photo"
+            symbol = "photo.fill"
+            color = Self.imageColor
             label = image.title
         case .files(let urls):
             label = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) dosya"
             text.set(label)
-            if urls.count > 1 { symbol = "doc.on.doc" }
+            if urls.count > 1 { symbol = "doc.on.doc.fill" }
         }
         thumbnail.image = preview
         thumbnail.isHidden = preview == nil
-        icon.isHidden = preview != nil
-        icon.set(symbol, animated: false)
+        badge.isHidden = preview != nil
+        badge.icon.set(symbol, animated: false)
+        badge.fill = color
+        text.font = font
         setAccessibilityLabel(item.isPinned ? label + ", sabit" : label)
         updateState()
     }
@@ -400,7 +436,7 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
 
     private func updateState() {
         let pinned = item?.isPinned ?? false
-        fill = isHovering ? Palette.fillHover : Palette.clearWhite
+        hover.fill = isHovering ? Palette.fillHover : Palette.clearWhite
         trash.isHidden = !isHovering
         pin.isHidden = !isHovering && !pinned
         pinIcon.set(pinned ? "pin.fill" : "pin", animated: false)
@@ -455,15 +491,16 @@ private final class ClipRowView: RoundedView, TransientStateResettable {
         super.layout()
         let h = bounds.height
         // Simge sütununun ortası sabittir: metinler her türde aynı yerden başlar.
-        let column: CGFloat = 17
+        let column: CGFloat = 18
+        hover.frame = CGRect(x: 3, y: 2, width: max(bounds.width - 6, 0), height: h - 4)
+        separator.frame = CGRect(x: 36, y: 0, width: max(bounds.width - 36, 0), height: 0.5)
         if !thumbnail.isHidden {
-            thumbnail.frame = pixelRect(CGRect(x: column - 12, y: (h - 17) / 2, width: 24, height: 17))
+            thumbnail.frame = pixelRect(CGRect(x: column - 11, y: (h - 17) / 2, width: 22, height: 17))
         } else {
-            let s = icon.layoutSize
-            icon.frame = icon.drawingFrame(layoutOrigin: CGPoint(x: column - s.width / 2, y: (h - s.height) / 2))
+            badge.frame = pixelRect(CGRect(x: column - 9, y: (h - 18) / 2, width: 18, height: 18))
         }
-        let x: CGFloat = 34
-        var right = bounds.width - 4
+        let x: CGFloat = 36
+        var right = bounds.width - 6
         // Tıklama alanları satır boyunca 22 pt.
         for (button, symbol) in [(pin, pinIcon), (trash, trashIcon)] where !button.isHidden {
             button.frame = CGRect(x: right - 22, y: 0, width: 22, height: h)

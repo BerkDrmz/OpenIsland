@@ -244,9 +244,9 @@ enum SettingsContent {
             SettingsSection(header: "Görünüm", rows: [
                 segmented("Açık ada boyutu", symbol: "arrow.up.left.and.arrow.down.right", tint: .systemTeal, sizes,
                           titles: { $0 == .compact ? "Kompakt" : "Standart" }, \.expandedSurfaceSize),
-                segmented("Kapalıyken ilerleme", symbol: "light.min", tint: .systemOrange, [true, false],
+                segmented("Kapalıyken ilerleme", symbol: "light.min", tint: .systemOrange, [false, true],
                           titles: { $0 ? "Çentik ışığı" : "Kanatlar" }, \.notchLight),
-            ], footer: "Kompakt görünüm çevredeki boşluğu azaltır; sekmeler ve içerikler aynı boyutta kalır. Çentik ışığı odağı, toplantıyı, indirmeyi ve şarkıyı çentiğin çevresindeki ince çizgide gösterir; kanatlar iki yanda simge ve süre açar. Çentiksiz ekranlarda hep kanatlar kullanılır."),
+            ], footer: "Kompakt görünüm çevredeki boşluğu azaltır; sekmeler ve içerikler aynı boyutta kalır. Kanatlar iki yanda simge ve süre açar; ada kapanırken albüm kapağı kanada taşınır. Çentik ışığı odağı, toplantıyı, indirmeyi ve şarkıyı çentiğin çevresindeki ince çizgide gösterir. Çentiksiz ekranlarda hep kanatlar kullanılır."),
             SettingsSection(header: "Hareket ve his", rows: [
                 segmented("Üzerine gelince aç", symbol: "cursorarrow.rays", tint: .systemBlue, HoverPreset.allCases, titles: \.title, \.hoverPreset),
                 segmented("Hareket", symbol: "wind", tint: .systemCyan, MotionStyle.allCases, titles: \.title, \.motionStyle),

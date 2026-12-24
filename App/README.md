@@ -247,8 +247,12 @@ kenarlıksız) macOS 27'nin kendi gruplu formundan okundu. Aşağıdaki ölçüm
 **Ada:** sekme yuvası, seçim, arama kutusu ve bildirim düğmeleri tam kapsüldür; yarım noktalık açık kenar ve tıklamada
 kısa bir yay (`PressBounce`) vardır. Cam malzemesi bilerek kullanılmadı: siyah zeminde görünmez, arka plan örneklemesi ise
 her karede GPU harcar. macOS 26'dan beri standart kaydırıcı ve
-kenarlıklı açılır menü de içeride SwiftUI ve cam katmanı kurar (adada boşta yaklaşık 8 MB); `AlignedSlider` ve `MenuField`
+kenarlıklı açılır menü de içeride SwiftUI ve cam katmanı kurar (adada boşta yaklaşık 8 MB); `LevelSlider` ve `MenuField`
 aynı biçimi düz katmanla ve kendi çizimiyle verir.
+
+**Sekme içerikleri (iOS 27 karoları):** ortak parçalar `Panels/GlassKit.swift` içindedir. `GlassTile` iki durağan gradyan
+katmanından oluşan 16 pt köşeli karodur; bulanıklık ve sürekli animasyon yoktur. Medya sekmesi ve Nook'un müzik bölümü eski
+tasarımını korur. Panellerin içerik ölçüleri değişmedi, bu yüzden adanın açılış ve kapanış hareketi de aynıdır.
 
 Eşdeğerlik koşumu `OPENISLAND_APPKIT_SETTINGSPARITY=klasör` (`tools/settingspair.sh ETİKET SEKME`): SwiftUI ve AppKit
 pencerelerini sırayla **aynı konumda** açar (form zemini duvar kâğıdından ton alır, konuma bağlıdır), sekmeyi AX ile

@@ -2,19 +2,16 @@ import AppKit
 import IslandCore
 
 /// NotchNook'un ana görünümü (SwiftUI `NookPanel`): medya parçacığı solda sabit; takvim, anımsatıcılar ve kısayollar
-/// sağda yatay kayar. Alt görünüm sırası SwiftUI ağaç sırasıdır (AX sırası buradan gelir).
+/// sağda cam karolardadır, sığmazsa yatay kayar. Alt görünüm sırası SwiftUI ağaç sırasıdır (AX sırası buradan gelir).
 @MainActor
 final class NookPanelView: FlippedView, IslandPanel {
     private let environment: AppEnvironment
     private let model: IslandViewModel
     private let media: NookMediaWidgetView
-    private let divider = SeparatorView()
     private let scroll = NSScrollView()
     private let document = FlippedView()
     private let calendar: NookCalendarView
-    private let remindersDivider = SeparatorView()
     private let reminders: NookRemindersView
-    private let shortcutsDivider = SeparatorView()
     private let shortcuts: NookShortcutsView
     private var isViewing = false
     private lazy var observer = Observer(track: { [environment] in
@@ -34,8 +31,8 @@ final class NookPanelView: FlippedView, IslandPanel {
         scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = .none
         scroll.documentView = document
-        [calendar, remindersDivider, reminders, shortcutsDivider, shortcuts].forEach(document.addSubview)
-        [media, divider, scroll].forEach(addSubview)
+        [calendar, reminders, shortcuts].forEach(document.addSubview)
+        [media, scroll].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -69,36 +66,32 @@ final class NookPanelView: FlippedView, IslandPanel {
     override func layout() {
         super.layout()
         let layout = environment.preferences.nookLayout
-        let m = Spacing.m
         let mediaWidth = media.preferredWidth
         media.frame = CGRect(x: 0, y: 0, width: mediaWidth, height: bounds.height)
-        divider.frame = pixelRect(CGRect(x: mediaWidth + m, y: 0, width: 0.5, height: bounds.height))
-        let sx = mediaWidth + m + 0.5 + m
-        scroll.frame = CGRect(x: sx, y: 0, width: bounds.width - sx, height: bounds.height)
-        let widths = IslandLayoutEngine.nookWidgetWidths
-        var x: CGFloat = 0
-        calendar.frame = CGRect(x: x, y: 0, width: widths[0], height: bounds.height)
-        x += widths[0]
-        remindersDivider.isHidden = !layout.showsReminders
+        let gap: CGFloat = 7, sx = mediaWidth + gap
+        scroll.frame = CGRect(x: sx, y: 0, width: max(bounds.width - sx, 0), height: bounds.height)
+        // Anımsatıcı ve kısayol karoları sabit genişliktedir; kalan yer takvimindir.
+        let remindersWidth: CGFloat = 156, shortcutsWidth: CGFloat = 160
+        var fixed: CGFloat = 0
+        if layout.showsReminders { fixed += gap + remindersWidth }
+        if layout.showsShortcuts { fixed += gap + shortcutsWidth }
+        let calendarWidth = max(scroll.frame.width - fixed, IslandLayoutEngine.nookWidgetWidths[0])
+        calendar.frame = CGRect(x: 0, y: 0, width: calendarWidth, height: bounds.height)
+        var x = calendarWidth
         reminders.isHidden = !layout.showsReminders
         if layout.showsReminders {
-            remindersDivider.frame = pixelRect(CGRect(x: x + m, y: 0, width: 0.5, height: bounds.height))
-            x += m + 0.5 + m
-            reminders.frame = CGRect(x: x, y: 0, width: widths[1], height: bounds.height)
-            x += widths[1]
+            reminders.frame = CGRect(x: x + gap, y: 0, width: remindersWidth, height: bounds.height)
+            x += gap + remindersWidth
             // Cached/dormant panels remain attached to the window. A layout pass
             // is not a visibility event and must not restart hidden observers.
             if isViewing, window != nil, !reminders.isViewing { reminders.didShow() }
         } else if reminders.isViewing {
             reminders.didHide()
         }
-        shortcutsDivider.isHidden = !layout.showsShortcuts
         shortcuts.isHidden = !layout.showsShortcuts
         if layout.showsShortcuts {
-            shortcutsDivider.frame = pixelRect(CGRect(x: x + m, y: 0, width: 0.5, height: bounds.height))
-            x += m + 0.5 + m
-            shortcuts.frame = CGRect(x: x, y: 0, width: widths[2], height: bounds.height)
-            x += widths[2]
+            shortcuts.frame = CGRect(x: x + gap, y: 0, width: shortcutsWidth, height: bounds.height)
+            x += gap + shortcutsWidth
         }
         document.frame = CGRect(x: 0, y: 0, width: max(x, scroll.contentSize.width), height: bounds.height)
     }
@@ -198,10 +191,10 @@ private final class NookMediaWidgetView: FlippedView {
 // MARK: - Takvim
 
 @MainActor
-private final class NookCalendarView: FlippedView {
+private final class NookCalendarView: GlassTile {
     private let calendar: CalendarService
     private let monthButton: PlainButton
-    private let month = TextLabel("", font: NSFont.systemFont(ofSize: 22, weight: .bold))
+    private let month = TextLabel("", font: NSFont.systemFont(ofSize: 17, weight: .bold))
     private var days: [DayCellView] = []
     private let events = FlippedView()
     private lazy var observer = Observer(track: { [calendar] in
@@ -211,7 +204,7 @@ private final class NookCalendarView: FlippedView {
     init(calendar: CalendarService) {
         self.calendar = calendar
         monthButton = PlainButton { calendar.openInCalendarApp() }
-        super.init(frame: .zero)
+        super.init()
         month.minimumScaleFactor = 0.7
         month.setAccessibilityElement(false)
         monthButton.addSubview(month)
@@ -236,7 +229,7 @@ private final class NookCalendarView: FlippedView {
     private func update() {
         let today = calendar.today
         let selected = Calendar.current.date(byAdding: .day, value: calendar.dayOffset, to: today) ?? today
-        month.set(selected.formatted(.dateTime.month(.abbreviated)))
+        month.set(selected.formatted(.dateTime.month(.wide)))
         monthButton.setAccessibilityLabel(month.stringValue)
         for cell in days { cell.update(today: today, selectedOffset: calendar.dayOffset) }
         rebuildEvents()
@@ -255,107 +248,138 @@ private final class NookCalendarView: FlippedView {
         eventsState = state
         events.subviews.forEach { $0.removeFromSuperview() }
         if !calendar.hasAccess {
-            let button = PlainButton { [calendar] in calendar.requestAccess() }
-            let icon = SymbolView("calendar.badge.plus", size: 11, color: Palette.secondary)
-            let text = TextLabel("Takvimini bağla", font: Fonts.caption, color: Palette.secondary)
-            text.setAccessibilityElement(false)
-            button.addSubview(icon); button.addSubview(text)
-            button.setAccessibilityLabel("Takvimini bağla")
-            events.addSubview(button)
+            events.addSubview(EventRowView(title: "Takvimini bağla", symbol: "calendar.badge.plus") { [calendar] in calendar.requestAccess() })
         } else if calendar.dayEvents.isEmpty {
-            let button = PlainButton { [calendar] in calendar.openInCalendarApp() }
-            let text = TextLabel("Etkinlik yok", font: Fonts.caption, color: Palette.tertiary)
-            text.setAccessibilityElement(false)
-            button.addSubview(text)
-            button.toolTip = "Takvim'de aç"
-            button.setAccessibilityLabel("Etkinlik yok")
-            button.setAccessibilityHelp("Takvim'de aç")
-            events.addSubview(button)
+            let row = EventRowView(title: "Etkinlik yok") { [calendar] in calendar.openInCalendarApp() }
+            row.setHelp("Takvim'de aç")
+            events.addSubview(row)
         } else {
-            for event in calendar.dayEvents.prefix(2) {
-                let button = PlainButton { [calendar] in calendar.open(event) }
-                let bar = RoundedView(radius: 1.5, fill: event.calendarColor ?? .systemBlue)
-                let time = TextLabel(event.isAllDay ? "Tüm gün" : event.start.formatted(date: .omitted, time: .shortened),
-                                     font: Fonts.numericSmall, color: Palette.secondary)
-                let title = TextLabel(event.title, font: Fonts.caption)
-                [time, title].forEach { $0.setAccessibilityElement(false) }
-                [bar, time, title].forEach(button.addSubview)
-                button.toolTip = "Takvim'de aç"
-                button.setAccessibilityLabel("\(time.stringValue) \(event.title)")
-                button.setAccessibilityHelp("Takvim'de aç")
-                events.addSubview(button)
-                if let url = event.meetingURL { events.addSubview(JoinPillView(event: event.title) { AppHandoff.open(url) }) }
-            }
-            if calendar.dayEvents.count > 2 {
-                let button = PlainButton { [calendar] in calendar.openInCalendarApp() }
-                let text = TextLabel("+\(calendar.dayEvents.count - 2) etkinlik", font: Fonts.caption2, color: Palette.tertiary)
-                text.setAccessibilityElement(false)
-                button.addSubview(text)
-                button.setAccessibilityLabel(text.stringValue)
-                events.addSubview(button)
+            for (index, event) in shown.enumerated() {
+                let rest = calendar.dayEvents.count - shown.count
+                let row = EventRowView(event: event, time: event.isAllDay ? "Tüm gün" : state.times[index],
+                                       remaining: index == shown.count - 1 ? rest : 0,
+                                       open: { [calendar] in calendar.open(event) },
+                                       openCalendar: { [calendar] in calendar.openInCalendarApp() })
+                row.setHelp("Takvim'de aç")
+                events.addSubview(row)
             }
         }
     }
 
     override func layout() {
         super.layout()
-        // Üst satır: ay (sol) + 5 günlük şerit (sağ), dikeyde ortalı.
-        let cellSize = days.first?.preferredSize ?? CGSize(width: 24, height: 35)
-        let rowH = max(month.lineHeight, cellSize.height)
+        // Üst satır: ay (sol) + 5 günlük şerit (sağ), dikeyde ortalı; altında en çok iki etkinlik kapsülü.
+        let side: CGFloat = 10, width = max(bounds.width - 2 * side, 0)
+        let cellSize = days.first?.preferredSize ?? CGSize(width: 23, height: 31)
+        let top: CGFloat = 6, rowH = cellSize.height
         let stripWidth = CGFloat(days.count) * cellSize.width
-        let monthWidth = min(month.naturalWidth, bounds.width - stripWidth - Spacing.s)
-        monthButton.frame = CGRect(x: 0, y: (rowH - month.lineHeight) / 2, width: monthWidth, height: month.lineHeight)
+        let monthWidth = min(month.naturalWidth, max(width - stripWidth - 4, 0))
+        monthButton.frame = CGRect(x: side, y: top + (rowH - month.lineHeight) / 2, width: monthWidth, height: month.lineHeight)
         month.frame = monthButton.bounds
-        var x = bounds.width - stripWidth
+        // Son günün dairesi karo içeriğinin sağ kenarına oturur.
+        var x = bounds.width - side + 1.5 - stripWidth
         for cell in days {
-            cell.frame = CGRect(x: x, y: (rowH - cellSize.height) / 2, width: cellSize.width, height: cellSize.height)
+            cell.frame = CGRect(x: x, y: top, width: cellSize.width, height: cellSize.height)
             x += cellSize.width
         }
-        let ey = rowH + 6
-        events.frame = CGRect(x: 0, y: ey, width: bounds.width, height: bounds.height - ey)
-        var y: CGFloat = 0
-        for (index, view) in events.subviews.enumerated() {
-            guard let button = view as? PlainButton, !(button is JoinPillView) else { continue }
-            // "Katıl" düğmesi kendi satırının hemen ardındadır ve sağa yaslanır; başlık ona yer bırakır.
-            let join = events.subviews.indices.contains(index + 1) ? events.subviews[index + 1] as? JoinPillView : nil
-            let available = bounds.width - (join.map { $0.preferredWidth + 6 } ?? 0)
-            let labels = button.subviews
-            var bx: CGFloat = 0
-            var h: CGFloat = 0
-            for v in labels {
-                switch v {
-                case let s as SymbolView:
-                    let size = s.layoutSize // yerleşim kutusu; çizim çerçevesi aşağıda dikey ortalamada
-                    h = max(h, size.height)
-                    s.frame = CGRect(x: bx, y: 0, width: size.width, height: size.height)
-                    bx += size.width + 5
-                case let r as RoundedView:
-                    r.frame = CGRect(x: bx, y: 0, width: 3, height: 12)
-                    bx += 3 + 6
-                    h = max(h, 12)
-                case let t as TextLabel:
-                    let w = min(t.naturalWidth, available - bx)
-                    t.frame = CGRect(x: bx, y: 0, width: w, height: t.lineHeight)
-                    bx += w + 6
-                    h = max(h, t.lineHeight)
-                default: break
-                }
-            }
-            // Satır içinde dikey ortalama.
-            for v in labels {
-                if let s = v as? SymbolView {
-                    let size = s.layoutSize
-                    s.frame = s.drawingFrame(layoutOrigin: CGPoint(x: v.frame.minX, y: (h - size.height) / 2))
-                } else {
-                    v.frame.origin.y = (h - v.frame.height) / 2
-                }
-            }
-            button.frame = pixelRect(CGRect(x: 0, y: y, width: labels.count == 1 && labels.first is TextLabel ? bounds.width : bx - 6, height: h))
-            if let join {
-                join.frame = pixelRect(CGRect(x: bounds.width - join.preferredWidth, y: y + (h - JoinPillView.height) / 2, width: join.preferredWidth, height: JoinPillView.height))
-            }
-            y += h + 3
+        let ey = top + rowH + 4
+        events.frame = CGRect(x: side - 2, y: ey, width: width + 4, height: max(bounds.height - ey, 0))
+        for (index, row) in events.subviews.enumerated() {
+            row.frame = CGRect(x: 0, y: CGFloat(index) * (EventRowView.height + 3), width: events.bounds.width, height: EventRowView.height)
         }
+    }
+}
+
+/// Etkinlik kapsülü: takvimin kendi renginde soluk zemin, aynı renkte saat; sağda "Katıl" ya da kalan etkinlik sayısı.
+@MainActor
+private final class EventRowView: FlippedView {
+    static let height: CGFloat = 19
+    private let background: RoundedView
+    private let open: PlainButton
+    private let icon: SymbolView?
+    private let time: TextLabel?
+    private let title: TextLabel
+    private var join: JoinPillView?
+    private var more: PlainButton?
+    private var moreLabel: TextLabel?
+
+    init(title text: String, symbol: String? = nil, action: @escaping () -> Void) {
+        background = RoundedView(radius: 7, fill: Palette.fill)
+        open = PlainButton(action: action)
+        icon = symbol.map { SymbolView($0, size: 11, color: Palette.secondary) }
+        time = nil
+        title = TextLabel(text, font: Fonts.caption, color: Palette.secondary)
+        super.init(frame: .zero)
+        open.setAccessibilityLabel(text)
+        build()
+    }
+
+    init(event: UpcomingEvent, time timeText: String, remaining: Int, open action: @escaping () -> Void, openCalendar: @escaping () -> Void) {
+        let color = event.calendarColor ?? .systemBlue
+        background = RoundedView(radius: 7, fill: color.withAlphaComponent(0.26))
+        open = PlainButton(action: action)
+        icon = nil
+        time = TextLabel(timeText, font: Fonts.rounded(11, .semibold), color: Glass.readable(color))
+        title = TextLabel(event.title, font: NSFont.systemFont(ofSize: 11, weight: .medium))
+        super.init(frame: .zero)
+        open.setAccessibilityLabel("\(timeText) \(event.title)")
+        build()
+        if let url = event.meetingURL {
+            let pill = JoinPillView(event: event.title) { AppHandoff.open(url) }
+            join = pill
+            addSubview(pill)
+        }
+        if remaining > 0 {
+            let label = TextLabel("+\(remaining) etkinlik", font: Fonts.caption2, color: Palette.secondary)
+            let button = PlainButton(action: openCalendar)
+            label.setAccessibilityElement(false)
+            button.addSubview(label)
+            button.setAccessibilityLabel(label.stringValue)
+            more = button
+            moreLabel = label
+            addSubview(button)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
+
+    private func build() {
+        for view in [background, open] as [NSView] { addSubview(view) }
+        [time, title].compactMap { $0 }.forEach { $0.setAccessibilityElement(false) }
+        [icon, time, title].compactMap { $0 }.forEach(open.addSubview)
+    }
+
+    func setHelp(_ text: String) { open.toolTip = text; open.setAccessibilityHelp(text) }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        background.frame = bounds
+        var right = bounds.width - 3
+        if let join {
+            join.frame = pixelRect(CGRect(x: right - join.preferredWidth, y: (h - JoinPillView.height) / 2, width: join.preferredWidth, height: JoinPillView.height))
+            right = join.frame.minX - 5
+        }
+        if let more, let moreLabel {
+            let w = moreLabel.naturalWidth
+            right -= join == nil ? 5 : 0
+            more.frame = CGRect(x: right - w, y: 0, width: w, height: h)
+            moreLabel.frame = CGRect(x: 0, y: (h - moreLabel.lineHeight) / 2, width: w, height: moreLabel.lineHeight)
+            right = more.frame.minX - 6
+        }
+        open.frame = CGRect(x: 0, y: 0, width: max(right, 0), height: h)
+        var x: CGFloat = 8
+        if let icon {
+            icon.frame = icon.drawingFrame(layoutOrigin: CGPoint(x: x, y: (h - icon.layoutSize.height) / 2))
+            x += icon.layoutSize.width + 5
+        }
+        if let time {
+            let w = pixelCeil(time.exactWidth)
+            time.frame = CGRect(x: x, y: (h - time.lineHeight) / 2, width: w, height: time.lineHeight)
+            x += w + 6
+        }
+        title.frame = CGRect(x: x, y: (h - title.lineHeight) / 2, width: max(min(title.naturalWidth, right - x), 0), height: title.lineHeight)
     }
 }
 
@@ -363,11 +387,12 @@ private final class NookCalendarView: FlippedView {
 @MainActor
 private final class JoinPillView: PlainButton {
     static let height: CGFloat = 15
-    private let background = RoundedView(radius: JoinPillView.height / 2, fill: Palette.accentBlue.withAlphaComponent(0.28))
-    private let label = TextLabel("Katıl", font: Fonts.caption2, alignment: .center)
+    private let background = RoundedView(radius: JoinPillView.height / 2, fill: Glass.actionBlue)
+    private let label = TextLabel("Katıl", font: Fonts.sectionLabel, alignment: .center)
 
     init(event: String, action: @escaping () -> Void) {
         super.init(action: action)
+        background.isCapsule = true
         label.setAccessibilityElement(false)
         addSubview(background)
         addSubview(label)
@@ -376,7 +401,7 @@ private final class JoinPillView: PlainButton {
         setAccessibilityHelp("Toplantı bağlantısını açar")
     }
 
-    var preferredWidth: CGFloat { pixelCeil(label.exactWidth) + 14 }
+    var preferredWidth: CGFloat { pixelCeil(label.exactWidth) + 16 }
 
     override func layout() {
         super.layout()
@@ -385,7 +410,7 @@ private final class JoinPillView: PlainButton {
     }
 }
 
-/// Takvim şeridindeki gün hücresi: haftanın günü + gün numarası (bugün vurgu renginde, seçili/hover dairesi).
+/// Takvim şeridindeki gün hücresi: haftanın günü + gün numarası (bugün kırmızı dairede, seçili/hover dairesi).
 @MainActor
 private final class DayCellView: PlainButton, TransientStateResettable {
     func resetTransientState() {
@@ -396,8 +421,9 @@ private final class DayCellView: PlainButton, TransientStateResettable {
 
     let offset: Int
     private let weekday = TextLabel("", font: NSFont.systemFont(ofSize: 9, weight: .semibold), color: Palette.tertiary, alignment: .center)
-    private let number = TextLabel("", font: Fonts.rounded(14, .semibold), alignment: .center)
-    private let circle = RoundedView(radius: 11, fill: .clear)
+    private let number = TextLabel("", font: Fonts.rounded(12, .semibold), alignment: .center)
+    private static let circleSize: CGFloat = 20
+    private let circle = RoundedView(radius: DayCellView.circleSize / 2, fill: .clear)
     private var isSelected = false
     private var isHovering = false { didSet { if isHovering != oldValue { updateCircle(animated: true) } } }
     private var hoverArea: NSTrackingArea?
@@ -406,12 +432,13 @@ private final class DayCellView: PlainButton, TransientStateResettable {
         self.offset = offset
         super.init(action: select)
         [weekday, number].forEach { $0.setAccessibilityElement(false) }
+        circle.isCapsule = true
         addSubview(weekday)
         addSubview(circle)
         addSubview(number)
     }
 
-    var preferredSize: CGSize { CGSize(width: 24, height: weekday.lineHeight + 2 + 22) }
+    var preferredSize: CGSize { CGSize(width: 23, height: weekday.lineHeight + Self.circleSize) }
 
     func update(today: Date, selectedOffset: Int) {
         let date = Calendar.current.date(byAdding: .day, value: offset, to: today) ?? today
@@ -422,7 +449,7 @@ private final class DayCellView: PlainButton, TransientStateResettable {
         let isToday = offset == 0
         let wasSelected = isSelected
         isSelected = offset == selectedOffset
-        number.textColor = isToday ? .controlAccentColor : (isSelected ? Palette.primary : Palette.secondary)
+        number.textColor = isToday && !isSelected ? Glass.softRed : Palette.primary
         setAccessibilityLabel(Self.completeDate(date) + (isToday ? ", bugün" : ""))
         setAccessibilitySelected(isSelected)
         updateCircle(animated: window != nil && wasSelected != isSelected) // gün seçimi `IslandMotion.control` içinde
@@ -447,16 +474,16 @@ private final class DayCellView: PlainButton, TransientStateResettable {
     }
 
     private func updateCircle(animated: Bool = false) {
-        circle.fill = isSelected ? Palette.fillHover : Palette.fill
+        circle.fill = isSelected ? (offset == 0 ? Glass.red : Palette.track) : Palette.fillHover
         visibility.animate(to: isSelected || isHovering ? 1 : 0, spec: animated ? AppMotion.control : nil)
     }
 
     override func layout() {
         super.layout()
         weekday.frame = CGRect(x: 0, y: 0, width: bounds.width, height: weekday.lineHeight)
-        let y = weekday.lineHeight + 2
-        circle.frame = CGRect(x: (bounds.width - 22) / 2, y: y, width: 22, height: 22)
-        number.frame = CGRect(x: (bounds.width - 22) / 2, y: y + (22 - number.lineHeight) / 2, width: 22, height: number.lineHeight)
+        let y = weekday.lineHeight, size = Self.circleSize
+        circle.frame = CGRect(x: (bounds.width - size) / 2, y: y, width: size, height: size)
+        number.frame = CGRect(x: (bounds.width - size) / 2, y: y + (size - number.lineHeight) / 2, width: size, height: number.lineHeight)
     }
 
     override func updateTrackingAreas() {
@@ -474,45 +501,55 @@ private final class DayCellView: PlainButton, TransientStateResettable {
 // MARK: - Anımsatıcılar
 
 @MainActor
-private final class NookRemindersView: FlippedView {
+private final class NookRemindersView: GlassTile {
+    private let reminders: RemindersService
     private let header: PlainButton
-    private let headerLabel = TextLabel("ANIMSATICILAR", font: Fonts.sectionLabel, color: Palette.secondary)
+    private let headerLabel = TextLabel("Anımsatıcılar", font: NSFont.systemFont(ofSize: 12, weight: .semibold), color: Glass.orange)
+    private let count = TextLabel("", font: Fonts.rounded(13, .bold), alignment: .right)
     private let list: RemindersListView
     private(set) var isViewing = false
+    private lazy var observer = Observer(track: { [reminders] in _ = reminders.items; _ = reminders.hasAccess }, apply: { [weak self] in
+        guard let self else { return }
+        self.count.set(self.reminders.hasAccess && !self.reminders.items.isEmpty ? "\(self.reminders.items.count)" : "")
+        self.count.setAccessibilityLabel("Bugünkü anımsatıcı sayısı")
+    })
 
     init(reminders: RemindersService) {
+        self.reminders = reminders
         header = PlainButton { reminders.openApp() }
         list = RemindersListView(reminders: reminders, limit: 2)
-        super.init(frame: .zero)
+        super.init()
         headerLabel.setAccessibilityElement(false)
         header.addSubview(headerLabel)
         header.toolTip = "Anımsatıcılar'da aç"
-        header.setAccessibilityLabel("ANIMSATICILAR")
+        header.setAccessibilityLabel("Anımsatıcılar")
         header.setAccessibilityHelp("Anımsatıcılar'da aç")
-        [header, list].forEach(addSubview)
+        [header, count, list].forEach(addSubview)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    func didShow() { guard !isViewing else { return }; isViewing = true; list.didShow() }
-    func didHide() { guard isViewing else { return }; isViewing = false; list.didHide() }
+    func didShow() { guard !isViewing else { return }; isViewing = true; observer.start(); list.didShow() }
+    func didHide() { guard isViewing else { return }; isViewing = false; observer.stop(); list.didHide() }
 
     override func layout() {
         super.layout()
-        header.frame = CGRect(x: 0, y: 0, width: headerLabel.naturalWidth, height: headerLabel.lineHeight)
+        let side: CGFloat = 11, top: CGFloat = 8
+        header.frame = CGRect(x: side, y: top, width: headerLabel.naturalWidth, height: headerLabel.lineHeight)
         headerLabel.frame = header.bounds
-        let y = headerLabel.lineHeight + Spacing.xs
-        list.frame = CGRect(x: 0, y: y, width: bounds.width, height: bounds.height - y)
+        count.frame = CGRect(x: bounds.width - side - 30, y: top + (headerLabel.lineHeight - count.lineHeight) / 2, width: 30, height: count.lineHeight)
+        let y = top + headerLabel.lineHeight + 4
+        list.frame = CGRect(x: side, y: y, width: max(bounds.width - 2 * side, 0), height: max(bounds.height - y - 5, 0))
     }
 }
 
 // MARK: - Kısayollar
 
 @MainActor
-private final class NookShortcutsView: FlippedView {
+private final class NookShortcutsView: GlassTile {
     private let launcher: LauncherStore
-    private let header = TextLabel("KISAYOLLAR", font: Fonts.sectionLabel, color: Palette.secondary)
+    private let header = TextLabel("Kısayollar", font: NSFont.systemFont(ofSize: 12, weight: .semibold))
     private let tools: PlainButton
     private let empty = TextLabel("Notlar sekmesinden öğe ekleyin", font: Fonts.caption2, color: Palette.tertiary)
     private let grid = FlippedView()
@@ -521,7 +558,7 @@ private final class NookShortcutsView: FlippedView {
     init(launcher: LauncherStore, openTools: @escaping () -> Void) {
         self.launcher = launcher
         tools = PlainButton(action: openTools)
-        super.init(frame: .zero)
+        super.init()
         let icon = SymbolView("wrench.and.screwdriver", size: 11, color: Palette.secondary)
         tools.addSubview(icon)
         tools.toolTip = "Araçlar: kaldırıcı, önbellek temizleyici ve uygulama güncelleyici"
@@ -564,21 +601,20 @@ private final class NookShortcutsView: FlippedView {
 
     override func layout() {
         super.layout()
-        header.frame = CGRect(x: 0, y: 0, width: header.naturalWidth, height: header.lineHeight)
+        let side: CGFloat = 11, top: CGFloat = 8, width = max(bounds.width - 2 * side, 0)
+        header.frame = CGRect(x: side, y: top, width: header.naturalWidth, height: header.lineHeight)
         if let icon = tools.subviews.first as? SymbolView {
             let s = icon.layoutSize
-            icon.place(asLabelOf: tools, layoutOrigin: CGPoint(x: bounds.width - s.width, y: (header.lineHeight - s.height) / 2))
+            icon.place(asLabelOf: tools, layoutOrigin: CGPoint(x: bounds.width - side - s.width, y: top + (header.lineHeight - s.height) / 2))
         }
-        let y = header.lineHeight + Spacing.xs
-        empty.frame = CGRect(x: 0, y: y, width: bounds.width, height: empty.lineHeight)
-        grid.frame = CGRect(x: 0, y: y, width: bounds.width, height: bounds.height - y)
-        // 4 sabit 30 pt sütun, aralık 8; satır yüksekliği 28 (simge), aralık 8. Izgara yatayda ortalanır.
-        let gridWidth = 4 * 30 + 3 * 8.0
-        let x0 = (bounds.width - gridWidth) / 2
+        let y = top + header.lineHeight + 4
+        empty.frame = CGRect(x: side, y: y, width: width, height: empty.lineHeight)
+        grid.frame = CGRect(x: side, y: y, width: width, height: max(bounds.height - y, 0))
+        // 4 sütun × 2 satır, 25 pt simge; sütunlar karo içeriğinin genişliğine yayılır.
+        let icon: CGFloat = 25, pitch = (width - icon) / 3
         for (index, button) in grid.subviews.enumerated() {
-            let col = index % 4, row = index / 4
-            button.frame = CGRect(x: x0 + CGFloat(col) * 38, y: CGFloat(row) * 36, width: 30, height: 28)
-            button.subviews.first?.frame = CGRect(x: 1, y: 0, width: 28, height: 28)
+            button.frame = pixelRect(CGRect(x: CGFloat(index % 4) * pitch, y: CGFloat(index / 4) * (icon + 3), width: icon, height: icon))
+            button.subviews.first?.frame = button.bounds
         }
     }
 }

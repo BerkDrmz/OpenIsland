@@ -1,20 +1,22 @@
 import AppKit
 import IslandCore
 
-/// Quick Notes (sol) + App/Shortcuts başlatıcı (sağ) (SwiftUI `NotesPanel`).
+/// Hızlı not (sol, sarı tonlu karo) + uygulama ve kısayol başlatıcısı (sağ karo; son hücre ekleme menüsüdür).
 @MainActor
 final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
     /// SwiftUI `NotesPanel`: not sütunu önce (`PanelAXOrder.first`), başlatıcı sonra.
     func axNavigationRank(of view: NSView) -> Int? {
-        [noteLabel, editorBackground, scroll].contains { view.isDescendant(of: $0) } ? 3 : 0
+        [noteTile].contains { view.isDescendant(of: $0) } ? 3 : 0
     }
     private let notes: NotesStore
     private let launcher: LauncherStore
-    private let noteLabel = TextLabel("Hızlı Not", font: Fonts.sectionLabel, color: Palette.secondary)
-    private let editorBackground = RoundedView(radius: Spacing.cardRadius - 4, fill: Palette.fill)
+    private let noteLabel = TextLabel("Hızlı Not", font: NSFont.systemFont(ofSize: 11, weight: .bold), color: Glass.yellow)
+    private let noteTile = GlassTile(surface: .note)
     private let scroll: NSScrollView = NotesScrollView()
     private let textView: NSTextView
-    private let launcherLabel = TextLabel("Başlatıcı", font: Fonts.sectionLabel, color: Palette.secondary)
+    private let launcherTile = GlassTile()
+    private static let cell: CGFloat = 32
+    private let addOutline = CAShapeLayer()
     private let addButton = FramedPopUpButton(frame: .zero, pullsDown: true)
     private let grid = NSScrollView()
     private let gridDocument = LazyStackView()
@@ -30,11 +32,11 @@ final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
         let textView = NotesTextView(frame: .zero)
         self.textView = textView
         super.init(frame: .zero)
-        // SwiftUI `TextEditor`'ün metin görünümü ayarlarıyla birebir (çalışma anında okunmuştur): ekleme imleci vurgu
-        // renginde, akıllı tırnak/tire, metin değiştirme, otomatik düzeltme ve tamamlama açık; sürekli imla denetimi kapalı.
+        // SwiftUI `TextEditor`'ün metin görünümü ayarlarıyla birebir (çalışma anında okunmuştur): ekleme imleci sarı,
+        //, akıllı tırnak/tire, metin değiştirme, otomatik düzeltme ve tamamlama açık; sürekli imla denetimi kapalı.
         textView.font = Fonts.body
         textView.textColor = Palette.primary
-        textView.insertionPointColor = .controlAccentColor
+        textView.insertionPointColor = Glass.yellow
         textView.drawsBackground = false
         textView.isRichText = false
         textView.allowsUndo = true
@@ -61,7 +63,8 @@ final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
         scroll.scrollerStyle = .overlay
         scroll.verticalScrollElasticity = .allowed
         scroll.documentView = textView
-        editorBackground.addSubview(scroll)
+        noteTile.addSubview(noteLabel)
+        noteTile.addSubview(scroll)
 
         addButton.isBordered = false
         addButton.pullsDown = true
@@ -70,7 +73,21 @@ final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
         grid.drawsBackground = false
         grid.hasVerticalScroller = false
         grid.documentView = gridDocument
-        [noteLabel, editorBackground, launcherLabel, addButton, grid].forEach(addSubview)
+        grid.wantsLayer = true
+        grid.layer?.cornerRadius = Glass.radius
+        grid.layer?.masksToBounds = true
+        addButton.wantsLayer = true
+        addOutline.fillColor = nil
+        addOutline.strokeColor = NSColor(white: 1, alpha: 0.34).cgColor
+        addOutline.lineWidth = 1
+        addOutline.lineDashPattern = [3.5, 3]
+        addOutline.actions = IslandCanvasView.noActions
+        gridDocument.wantsLayer = true
+        gridDocument.layer?.addSublayer(addOutline)
+        gridDocument.addSubview(addButton)
+        launcherTile.addSubview(grid)
+        launcherTile.setAccessibilityLabel("Başlatıcı")
+        [noteTile, launcherTile].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -114,7 +131,7 @@ final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
         let menu = NSMenu()
         let symbol = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         symbol.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
         menu.addItem(symbol) // açılır düğmenin başlık öğesi (yalnız simge)
         menu.addItem(StatusMenuItem(title: "Uygulama ekle…", keyEquivalent: "") { [launcher] in launcher.addApplication() })
         menu.addItem(StatusMenuItem(title: "Bağlantı ekle…", keyEquivalent: "") { [launcher] in launcher.addLink() })
@@ -131,7 +148,7 @@ final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
         shortcuts.submenu = sub
         menu.addItem(shortcuts)
         addButton.menu = menu
-        if addButton.contentTintColor != Palette.primary { addButton.contentTintColor = Palette.primary }
+        if addButton.contentTintColor != Palette.secondary { addButton.contentTintColor = Palette.secondary }
     }
 
     private func rebuildTiles() {
@@ -145,45 +162,52 @@ final class NotesPanelView: FlippedView, IslandPanel, NSTextViewDelegate {
             gridDocument.addSubview(tile)
         }
         let n = IslandLayoutEngine.Notes.self
-        grid.verticalScrollElasticity = launcher.items.count <= n.launcherColumns * n.launcherMaxRows ? .none : .allowed
+        grid.verticalScrollElasticity = launcher.items.count < n.launcherColumns * n.launcherMaxRows ? .none : .allowed
     }
 
     override func layout() {
         super.layout()
         let n = IslandLayoutEngine.Notes.self
-        let launcherWidth = n.launcherWidth
-        let noteWidth = bounds.width - launcherWidth - n.columnSpacing
-        let lh = noteLabel.lineHeight
-        noteLabel.frame = CGRect(x: 0, y: 0, width: noteWidth, height: lh)
-        editorBackground.frame = CGRect(x: 0, y: lh + 4, width: noteWidth, height: max(bounds.height - lh - 4, n.editorHeight))
-        scroll.frame = editorBackground.bounds.insetBy(dx: 6, dy: 6)
+        let side: CGFloat = 9, cell = Self.cell
+        let launcherWidth = n.launcherWidth + 2 * side
+        let noteWidth = max(bounds.width - launcherWidth - Glass.gap, 0)
+        noteTile.frame = CGRect(x: 0, y: 0, width: noteWidth, height: bounds.height)
+        noteLabel.frame = CGRect(x: 11, y: 8, width: noteLabel.naturalWidth, height: noteLabel.lineHeight)
+        let top = noteLabel.frame.maxY + 2
+        // Metin görünümünün 5 pt'lik iç payı düşülür: not, başlıkla aynı hizada başlar.
+        scroll.frame = CGRect(x: 6, y: top, width: max(noteWidth - 10, 0), height: max(bounds.height - top - 6, 0))
         textView.frame.size.width = scroll.contentSize.width
         textView.minSize = NSSize(width: 0, height: scroll.contentSize.height)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 
-        let x = noteWidth + n.columnSpacing
-        // Başlık satırı: metin + menü düğmesi (20 × 14), satır 14 pt; altında 6 pt.
-        let rowH: CGFloat = 14
-        launcherLabel.frame = CGRect(x: x, y: (rowH - launcherLabel.lineHeight) / 2, width: launcherLabel.naturalWidth, height: launcherLabel.lineHeight)
-        addButton.frame = CGRect(x: x + launcherWidth - 20, y: 0, width: 20, height: rowH)
-        let gy = rowH + 6
-        grid.frame = CGRect(x: x, y: gy, width: launcherWidth, height: bounds.height - gy)
+        launcherTile.frame = CGRect(x: noteWidth + Glass.gap, y: 0, width: launcherWidth, height: bounds.height)
+        grid.frame = launcherTile.bounds
+        // Üç sütun; öğelerden sonraki hücre ekleme yeridir. İki satıra sığınca dikeyde ortalanır, sığmayınca satır arası
+        // daralır ve alttaki satır ucundan görünür.
+        let count = launcher.items.count + 1
+        let rows = (count + n.launcherColumns - 1) / n.launcherColumns
+        let fits = rows <= n.launcherMaxRows
+        let rowGap: CGFloat = fits ? 7 : 5
+        let height = CGFloat(rows) * cell + CGFloat(rows - 1) * rowGap
+        let y0 = fits ? max((bounds.height - CGFloat(n.launcherMaxRows) * cell - rowGap) / 2, 4) : 5
+        func frame(_ index: Int) -> CGRect {
+            pixelRect(CGRect(x: side + CGFloat(index % n.launcherColumns) * (cell + n.launcherSpacing),
+                             y: y0 + CGFloat(index / n.launcherColumns) * (cell + rowGap), width: cell, height: cell))
+        }
         var index = 0
         for item in launcher.items {
             guard let tile = tiles[item.id] else { continue }
-            let col = index % n.launcherColumns, row = index / n.launcherColumns
-            // Sütun 32 pt (sabit), satır yüksekliği içerik kadar (28 pt simge); aralık 8.
-            tile.frame = CGRect(x: CGFloat(col) * (n.launcherCell + n.launcherSpacing) + (n.launcherCell - 28) / 2,
-                                y: CGFloat(row) * (28 + n.launcherSpacing), width: 28, height: 28)
+            tile.frame = frame(index)
             index += 1
         }
-        let rows = (launcher.items.count + n.launcherColumns - 1) / n.launcherColumns
-        let contentHeight = CGFloat(rows) * 28 + CGFloat(max(rows - 1, 0)) * n.launcherSpacing
-        gridDocument.frame = CGRect(x: 0, y: 0, width: launcherWidth, height: max(contentHeight, grid.contentSize.height))
+        addButton.frame = frame(index)
+        addOutline.frame = addButton.frame
+        addOutline.path = CGPath(roundedRect: addOutline.bounds.insetBy(dx: 3, dy: 3), cornerWidth: 7, cornerHeight: 7, transform: nil)
+        gridDocument.frame = CGRect(x: 0, y: 0, width: launcherWidth, height: max(y0 + height + 5, grid.contentSize.height))
     }
 }
 
-/// Başlatıcı kutucuğu: 28 pt simge, hover'da 1,08 ölçek, sağ tıkta "Kaldır".
+/// Başlatıcı kutucuğu: 32 pt simge, hover'da 1,08 ölçek, sağ tıkta "Kaldır".
 @MainActor
 final class LauncherTileView: PlainButton, TransientStateResettable {
     func resetTransientState() { hover.animate(to: 0, spec: nil) }

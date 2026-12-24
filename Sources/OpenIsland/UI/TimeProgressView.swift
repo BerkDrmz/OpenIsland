@@ -11,7 +11,8 @@ import SwiftUI
 struct TimeProgressView: NSViewRepresentable {
     enum Style: Equatable {
         case bar
-        case ring(lineWidth: CGFloat)
+        /// `countsDown`: kalan bölüm görünür ve saat 12'ye doğru geriye kısalır.
+        case ring(lineWidth: CGFloat, countsDown: Bool = false)
         /// Çentik ışığı: sol üstten aşağı, alt kenar boyunca ve sağdan yukarı tek çizgi. `countsDown`: kalan bölüm
         /// görünür ve sağ üstten geriye doğru kısalır.
         case notch(lineWidth: CGFloat, bottomRadius: CGFloat, countsDown: Bool)
@@ -52,7 +53,12 @@ struct TimeProgressView: NSViewRepresentable {
 @MainActor
 final class TimeProgressLayerView: NSView {
     /// Geri sayımda yol ters çizilir ve geçen bölüm baştan silinir: kalan parça sol üstte tutunur.
-    private var keyPath: String { if case .notch(_, _, true) = style { "strokeStart" } else { "strokeEnd" } }
+    private var keyPath: String {
+        switch style {
+        case .notch(_, _, true), .ring(_, true): "strokeStart"
+        default: "strokeEnd"
+        }
+    }
     private static let progressKey = "progress"
     private let style: TimeProgressView.Style
     private let trackLayer = CAShapeLayer()
@@ -103,12 +109,13 @@ final class TimeProgressLayerView: NSView {
             lineWidth = bounds.height
             path.move(to: CGPoint(x: lineWidth / 2, y: bounds.midY))
             path.addLine(to: CGPoint(x: max(bounds.width - lineWidth / 2, lineWidth / 2), y: bounds.midY))
-        case .ring(let width):
+        case let .ring(width, countsDown):
             lineWidth = width
             let radius = max(min(bounds.width, bounds.height) / 2 - width / 2, 0)
-            // Saat 12'den saat yönünde (AppKit y-yukarı koordinatında clockwise: true).
+            // Saat 12'den saat yönünde (AppKit y-yukarı koordinatında clockwise: true); geri sayımda ters yönde çizilir ve
+            // geçen bölüm baştan silinir.
             path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
-                        startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
+                        startAngle: .pi / 2, endAngle: .pi / 2 + (countsDown ? 2 : -2) * .pi, clockwise: !countsDown)
         case let .notch(width, bottomRadius, countsDown):
             lineWidth = width
             let box = bounds.insetBy(dx: width / 2, dy: width / 2)
@@ -165,7 +172,7 @@ final class TimeProgressLayerView: NSView {
         let length: CGFloat
         switch style {
         case .bar: length = max(bounds.width - bounds.height, 0)
-        case .ring(let width): length = .pi * max(min(bounds.width, bounds.height) - width, 0)
+        case let .ring(width, _): length = .pi * max(min(bounds.width, bounds.height) - width, 0)
         case let .notch(width, radius, _):
             length = max(bounds.width + 2 * bounds.height - 3 * width - (4 - .pi) * (radius - width / 2), 0)
         }

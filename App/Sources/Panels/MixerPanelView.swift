@@ -2,20 +2,20 @@ import AppKit
 import CoreAudio
 import IslandCore
 
-/// Ses mikseri (SwiftUI `AudioMixerPanel`). Ölçüler, aynı görünümün SwiftUI'de çalışma anında ölçülmesiyle alınmıştır
-/// (App/README.md → Ölçümler): kaydırıcı ve açılır menüler SwiftUI gibi hizalama dikdörtgeniyle yerleşir, satırlar
-/// kalıcıdır ve yalnız değişen değer güncellenir (seviye değişimi satırları yeniden kurmaz).
+/// Ses mikseri: üstte çıkış ve mikrofon karoları, altında sistem sesleri ve uygulamaların ortak karosu; hepsi birlikte
+/// kayar, "Ayarlar" ve "Çık" altta sabittir. Satırlar kalıcıdır ve yalnız değişen değer güncellenir (seviye değişimi
+/// satırları yeniden kurmaz).
 @MainActor
 final class MixerPanelView: FlippedView, IslandPanel {
     private let mixer: AudioMixerController
-    private let header = TextLabel("AYGITLAR", font: Fonts.sectionLabel, color: Palette.secondary)
+    private let header = TextLabel("Uygulamalar", font: NSFont.systemFont(ofSize: 11, weight: .semibold), color: Palette.secondary)
     private let routes = TextLabel("", font: Fonts.caption2, color: Palette.secondary, alignment: .right)
     private let scroll = NSScrollView()
     private let document = FlippedView()
     private let output: DeviceControlView
     private let system: DeviceControlView
     private let input: DeviceControlView
-    private let divider = RoundedView(radius: 0, fill: NSColor(white: 1, alpha: 89.0 / 255)) // Divider + ayırıcı kaplaması
+    private let applications = GlassTile()
     private let unsupported = TextLabel("Uygulama başına ses kontrolü macOS 14.2 veya üstünü gerektirir.",
                                         font: Fonts.caption, color: .secondaryLabelColor)
     private var rows: [pid_t: ApplicationRowView] = [:]
@@ -23,10 +23,9 @@ final class MixerPanelView: FlippedView, IslandPanel {
     private let errorLabel = TextLabel("", font: Fonts.caption2, color: .systemOrange)
     private let errorClose = PlainButton()
     private let errorIcon = SymbolView("xmark", size: 13, color: Palette.primary)
-    private let settingsButton = PlainButton()
-    private let settingsLabel = IconLabelView("Ayarlar", symbol: "gearshape")
-    private let quitButton = PlainButton()
-    private let quitLabel = IconLabelView("Çık", symbol: "power")
+    private static let footerHeight: CGFloat = 24
+    private let settingsButton: PillButton
+    private let quitButton = PillButton("Çık", symbol: "power") { NSApp.terminate(nil) }
     private lazy var observer = Observer(track: { [mixer] in
         _ = mixer.devices; _ = mixer.applications; _ = mixer.output; _ = mixer.systemOutput; _ = mixer.input
         _ = mixer.outputLevel; _ = mixer.inputLevel; _ = mixer.error; _ = mixer.volumes; _ = mixer.routes; _ = mixer.activeRouteCount
@@ -34,11 +33,12 @@ final class MixerPanelView: FlippedView, IslandPanel {
 
     init(mixer: AudioMixerController, settings: @escaping () -> Void) {
         self.mixer = mixer
-        output = DeviceControlView(title: "Çıkış", symbol: "speaker.wave.2", mixer: mixer,
+        settingsButton = PillButton("Ayarlar", symbol: "gearshape", action: settings)
+        output = DeviceControlView(title: "Çıkış", symbol: "speaker.wave.2.fill", mixer: mixer,
                                    selector: kAudioHardwarePropertyDefaultOutputDevice, input: false, hasLevel: true)
-        system = DeviceControlView(title: "Sistem sesleri", symbol: "bell", mixer: mixer,
+        system = DeviceControlView(title: "Sistem sesleri", symbol: "bell.fill", mixer: mixer,
                                    selector: kAudioHardwarePropertyDefaultSystemOutputDevice, input: false, hasLevel: false)
-        input = DeviceControlView(title: "Mikrofon", symbol: "mic", mixer: mixer,
+        input = DeviceControlView(title: "Mikrofon", symbol: "mic.fill", mixer: mixer,
                                   selector: kAudioHardwarePropertyDefaultInputDevice, input: true, hasLevel: true)
         super.init(frame: .zero)
         // SwiftUI `ScrollView`: dikey kaydırma çubuğu sistem tercihindeki biçimde, kendiliğinden gizlenir.
@@ -48,24 +48,18 @@ final class MixerPanelView: FlippedView, IslandPanel {
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
         scroll.documentView = document
-        [output, system, input, divider, unsupported].forEach(document.addSubview)
+        [output, input, system, header, routes, unsupported, applications].forEach(document.addSubview)
         unsupported.isHidden = mixer.supportsApplicationMixer
         unsupported.maximumLines = 0
         errorLabel.maximumLines = 0
         errorClose.addSubview(errorIcon)
         errorClose.setAccessibilityLabel("Hata mesajını kapat")
         errorClose.action = { [mixer] in mixer.clearError() }
-        settingsButton.addSubview(settingsLabel)
-        settingsButton.setAccessibilityLabel("Ayarlar")
-        settingsButton.action = settings
-        quitButton.addSubview(quitLabel)
-        quitButton.setAccessibilityLabel("Çık")
-        quitButton.action = { NSApp.terminate(nil) }
-        [settingsLabel, quitLabel].forEach { $0.setAccessibilityElement(false) }
-        settingsButton.accessibilityFrameSource = settingsLabel
-        quitButton.accessibilityFrameSource = quitLabel
+        for pill in [settingsButton, quitButton] { pill.applyGlass(height: Self.footerHeight) }
+        quitButton.textColor = Glass.softRed
+        quitButton.symbolColor = Glass.softRed
         routes.isHidden = true
-        [header, routes, scroll, errorLabel, errorClose, settingsButton, quitButton].forEach(addSubview)
+        [scroll, errorLabel, errorClose, settingsButton, quitButton].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -109,10 +103,13 @@ final class MixerPanelView: FlippedView, IslandPanel {
             if let row = rows[app.id] { row.update(app) } else {
                 let row = ApplicationRowView(app: app, mixer: mixer)
                 rows[app.id] = row
-                document.addSubview(row)
+                applications.addSubview(row)
             }
         }
         order = ids
+        for (index, id) in ids.enumerated() { rows[id]?.showsSeparator = index > 0 }
+        applications.isHidden = ids.isEmpty
+        header.isHidden = ids.isEmpty
         errorLabel.isHidden = mixer.error == nil
         errorClose.isHidden = mixer.error == nil
         errorLabel.set(mixer.error ?? "")
@@ -122,17 +119,10 @@ final class MixerPanelView: FlippedView, IslandPanel {
     override func layout() {
         super.layout()
         let w = bounds.width
-        header.frame = CGRect(x: 0, y: 0, width: pixelCeil(header.exactWidth), height: header.lineHeight)
-        let rw = pixelCeil(routes.exactWidth)
-        routes.frame = CGRect(x: w - rw, y: 0, width: rw, height: routes.lineHeight)
-        // Alt satır: iki düz düğme (Label), SwiftUI HStack'te dikeyde ortalı.
-        let sSize = settingsLabel.fittingSize, qSize = quitLabel.fittingSize
-        let footerH = max(sSize.height, qSize.height)
-        let footerY = bounds.height - footerH
-        settingsButton.frame = CGRect(x: 0, y: footerY + (footerH - sSize.height) / 2, width: sSize.width, height: sSize.height)
-        settingsLabel.frame = settingsButton.bounds
-        quitButton.frame = CGRect(x: w - qSize.width, y: footerY + (footerH - qSize.height) / 2, width: qSize.width, height: qSize.height)
-        quitLabel.frame = quitButton.bounds
+        let footerH = Self.footerHeight, footerY = bounds.height - footerH
+        let sw = settingsButton.preferredWidth + 6, qw = quitButton.preferredWidth + 6
+        settingsButton.frame = CGRect(x: 0, y: footerY, width: sw, height: footerH)
+        quitButton.frame = CGRect(x: w - qw, y: footerY, width: qw, height: footerH)
         var bottom = footerY
         if !errorLabel.isHidden {
             let xs = errorIcon.layoutSize
@@ -142,8 +132,7 @@ final class MixerPanelView: FlippedView, IslandPanel {
             errorLabel.frame = CGRect(x: 0, y: bottom, width: ew, height: eh)
             errorIcon.place(asLabelOf: errorClose, layoutOrigin: CGPoint(x: w - xs.width, y: bottom))
         }
-        let top = header.lineHeight + 10
-        scroll.frame = pixelRect(CGRect(x: 0, y: top, width: w, height: max(bottom - 10 - top, 0)))
+        scroll.frame = pixelRect(CGRect(x: 0, y: 0, width: w, height: max(bottom - 8, 0)))
         let viewportWidth = scroll.contentSize.width
         layoutDocument(width: viewportWidth)
         // Showing/hiding a legacy scrollbar can resize the viewport when the
@@ -155,26 +144,31 @@ final class MixerPanelView: FlippedView, IslandPanel {
     }
 
     private func layoutDocument(width: CGFloat) {
-        // İçerik: VStack(spacing: 12) + sağda 3 pt dolgu.
-        let cw = max(width - 3, 0)
-        var y: CGFloat = 0
-        for view in [output, system, input] as [DeviceControlView] {
-            view.frame = CGRect(x: 0, y: y, width: cw, height: view.preferredHeight)
-            y += view.preferredHeight + 12
-        }
-        divider.frame = CGRect(x: 0, y: y, width: cw, height: 1)
-        y += 1 + 12
+        let gap = Glass.gap, half = max((width - gap) / 2, 0)
+        output.frame = pixelRect(CGRect(x: 0, y: 0, width: half, height: output.preferredHeight))
+        input.frame = pixelRect(CGRect(x: width - half, y: 0, width: half, height: input.preferredHeight))
+        var y = max(output.preferredHeight, input.preferredHeight) + gap
+        system.frame = CGRect(x: 0, y: y, width: width, height: system.preferredHeight)
+        y += system.preferredHeight
         if !unsupported.isHidden {
-            let h = unsupported.height(forWidth: cw)
-            unsupported.frame = CGRect(x: 0, y: y, width: cw, height: h)
-            y += h + 12
+            let h = unsupported.height(forWidth: max(width - 8, 0))
+            unsupported.frame = CGRect(x: 4, y: y + 8, width: max(width - 8, 0), height: h)
+            y += 8 + h
         }
-        for id in order {
-            guard let row = rows[id] else { continue }
-            row.frame = CGRect(x: 0, y: y, width: cw, height: row.preferredHeight)
-            y += row.preferredHeight + 12
+        if !order.isEmpty {
+            y += 9
+            header.frame = CGRect(x: 4, y: y, width: header.naturalWidth, height: header.lineHeight)
+            let rw = min(pixelCeil(routes.exactWidth), max(width - header.frame.maxX - 12, 0))
+            routes.frame = CGRect(x: width - 4 - rw, y: y, width: rw, height: routes.lineHeight)
+            y += header.lineHeight + 5
+            let height = CGFloat(order.count) * ApplicationRowView.height
+            applications.frame = CGRect(x: 0, y: y, width: width, height: height)
+            for (index, id) in order.enumerated() {
+                rows[id]?.frame = CGRect(x: 0, y: CGFloat(index) * ApplicationRowView.height, width: width, height: ApplicationRowView.height)
+            }
+            y += height
         }
-        document.frame = CGRect(x: 0, y: 0, width: width, height: max(y - 12, 0))
+        document.frame = CGRect(x: 0, y: 0, width: width, height: y)
     }
 }
 
@@ -243,196 +237,14 @@ final class IconLabelView: FlippedView {
     }
 }
 
-/// SwiftUI'nin barındırdığı AppKit denetimi gibi: hizalama dikdörtgeniyle yerleşir, AX çerçevesi o dikdörtgendir.
+/// Aygıt karosu. Seviyesi olanlarda (çıkış, mikrofon) başlık + aygıt menüsü ve altında dolgun kaydırıcı; sistem seslerinde
+/// tek satır: simge, başlık, aygıt menüsü.
 @MainActor
-protocol AlignedControl: NSView {}
-
-extension AlignedControl {
-    /// `rect`: üst görünümün (çevrik) koordinatlarında hizalama dikdörtgeni.
-    func setAlignmentFrame(_ rect: CGRect) {
-        let i = alignmentRectInsets
-        frame = CGRect(x: rect.minX - i.left, y: rect.minY - i.top, width: rect.width + i.left + i.right, height: rect.height + i.top + i.bottom)
-    }
-
-    func alignmentScreenFrame() -> NSRect? {
-        guard let window else { return nil }
-        let i = alignmentRectInsets
-        let r = CGRect(x: i.left, y: isFlipped ? i.top : i.bottom, width: bounds.width - i.left - i.right, height: bounds.height - i.top - i.bottom)
-        return window.convertToScreen(convert(r, to: nil))
-    }
-}
-
-final class AlignedPopUpButton: NSPopUpButton, AlignedControl {
-    override func accessibilityFrame() -> NSRect { alignmentScreenFrame() ?? super.accessibilityFrame() }
-}
-
-/// Kutulu açılır menü. macOS 26'dan beri kenarlıklı menü ve standart kaydırıcı, daha kurulurken kendi SwiftUI ve cam
-/// katmanını oluşturur (ölçüldü: ikisi birlikte adada boşta 8 MB). Siyah adada cam görünmez; bu yüzden menü kenarlıksız
-/// kurulur, kutusunu ve çift okunu kendi çizer. Menü, klavye ve erişilebilirlik AppKit'indir.
-final class MenuField: NSPopUpButton, AlignedControl {
-    override class var cellClass: AnyClass? { get { MenuFieldCell.self } set {} }
-    /// macOS 27'nin küçük ve mini menü boyları.
-    static func height(for size: NSControl.ControlSize) -> CGFloat { size == .mini ? 16 : 20 }
-    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
-    override var intrinsicContentSize: NSSize { NSSize(width: super.intrinsicContentSize.width + 24, height: Self.height(for: controlSize)) }
-    override func accessibilityFrame() -> NSRect { alignmentScreenFrame() ?? super.accessibilityFrame() }
-}
-
-private final class MenuFieldCell: NSPopUpButtonCell {
-    override var isBordered: Bool { get { false } set {} }
-    override var arrowPosition: NSPopUpButton.ArrowPosition { get { .noArrow } set {} }
-
-    override func titleRect(forBounds rect: NSRect) -> NSRect {
-        let title = super.titleRect(forBounds: rect), left: CGFloat = controlSize == .mini ? 7 : 9
-        return CGRect(x: rect.minX + left, y: title.minY, width: max(rect.width - left - 20, 0), height: title.height)
-    }
-
-    override func draw(withFrame frame: NSRect, in controlView: NSView) {
-        let dim: CGFloat = isEnabled ? 1 : 0.4, small = controlSize == .mini
-        NSColor(white: 1, alpha: (isHighlighted ? 0.16 : 0.09) * dim).setFill()
-        let radius: CGFloat = small ? 5 : 6
-        NSBezierPath(roundedRect: controlView.bounds, xRadius: radius, yRadius: radius).fill()
-        let w: CGFloat = small ? 4.5 : 5.5, gap: CGFloat = small ? 2.5 : 3
-        let x = controlView.bounds.maxX - 8 - w / 2, y = controlView.bounds.midY
-        let arrows = NSBezierPath()
-        for side: CGFloat in [-1, 1] {
-            arrows.move(to: CGPoint(x: x - w / 2, y: y + side * gap / 2))
-            arrows.line(to: CGPoint(x: x, y: y + side * (gap + w) / 2))
-            arrows.line(to: CGPoint(x: x + w / 2, y: y + side * gap / 2))
-        }
-        arrows.lineWidth = small ? 1.2 : 1.4
-        arrows.lineCapStyle = .round
-        arrows.lineJoinStyle = .round
-        NSColor(white: 1, alpha: 0.85 * dim).setStroke()
-        arrows.stroke()
-        super.draw(withFrame: frame, in: controlView)
-    }
-}
-
-/// Seviye kaydırıcısı: üç düz katman (yuva, dolu kısım, topuz). Değer değişince yalnız katman konumu güncellenir; görünüm
-/// çizilmez, SwiftUI kurulmaz (bkz. `MenuField`). Davranış NSSlider'ınkidir: topuzdan tutunca imlecin payı korunur, çubuğa
-/// tıklayınca topuz oraya gider, sürükleme bırakılana kadar denetimde kalır; klavyede ve VoiceOver'da adım %5'tir.
-final class AlignedSlider: NSControl, AlignedControl {
-    private static let knobSize = CGSize(width: 18, height: 13)
-    let minValue = 0.0, maxValue = 1.0
-    private var value = 0.0
-    private let track = CALayer(), fill = CALayer(), knob = CALayer()
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .never
-        for (shape, radius) in [(track, 2), (fill, 2), (knob, Self.knobSize.height / 2)] as [(CALayer, CGFloat)] {
-            shape.cornerRadius = radius
-            shape.actions = IslandCanvasView.noActions
-            layer?.addSublayer(shape)
-        }
-        updateColors()
-        setAccessibilityElement(true)
-        setAccessibilityRole(.slider)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 16) }
-    override var isEnabled: Bool { didSet { if isEnabled != oldValue { updateColors() } } }
-    override var doubleValue: Double {
-        get { value }
-        set {
-            let next = min(max(newValue, minValue), maxValue)
-            guard next != value else { return }
-            value = next
-            placeLayers()
-        }
-    }
-
-    override func layout() { super.layout(); placeLayers() }
-
-    private var knobX: CGFloat { max(bounds.width - Self.knobSize.width, 0) * CGFloat(value) }
-
-    private func placeLayers() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let mid = bounds.midY, x = knobX
-        track.frame = CGRect(x: 0, y: mid - 2, width: bounds.width, height: 4)
-        fill.frame = CGRect(x: 0, y: mid - 2, width: x + Self.knobSize.width / 2, height: 4)
-        knob.frame = CGRect(x: x, y: mid - Self.knobSize.height / 2, width: Self.knobSize.width, height: Self.knobSize.height)
-        CATransaction.commit()
-    }
-
-    private func updateColors() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        track.backgroundColor = CGColor(gray: 1, alpha: 0.1)
-        fill.backgroundColor = CGColor(gray: isEnabled ? 0.88 : 0.4, alpha: 1)
-        knob.backgroundColor = CGColor(gray: isEnabled ? 1 : 0.55, alpha: 1)
-        CATransaction.commit()
-    }
-
-    // MARK: Fare
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        guard isEnabled, let window else { return }
-        let start = convert(event.locationInWindow, from: nil).x, half = Self.knobSize.width / 2
-        let grab = abs(start - knobX - half) <= half ? start - knobX : half
-        var event = event
-        while true {
-            let travel = max(bounds.width - Self.knobSize.width, 1)
-            doubleValue = Double((convert(event.locationInWindow, from: nil).x - grab) / travel)
-            sendAction(action, to: target)
-            guard event.type != .leftMouseUp, let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
-            event = next
-        }
-        NSAccessibility.post(element: self, notification: .valueChanged)
-    }
-
-    // MARK: Klavye ve erişilebilirlik
-
-    private func step(_ delta: Double) -> Bool {
-        guard isEnabled else { return false }
-        doubleValue = value + delta
-        sendAction(action, to: target)
-        NSAccessibility.post(element: self, notification: .valueChanged)
-        return true
-    }
-
-    override var acceptsFirstResponder: Bool { isEnabled && acceptsKeyboardFocus }
-    override var canBecomeKeyView: Bool { super.canBecomeKeyView && NSApp.isFullKeyboardAccessEnabled }
-    override func keyDown(with event: NSEvent) {
-        switch event.specialKey {
-        case .leftArrow, .downArrow: _ = step(-0.05)
-        case .rightArrow, .upArrow: _ = step(0.05)
-        default: super.keyDown(with: event)
-        }
-    }
-    override var focusRingMaskBounds: NSRect { knob.frame }
-    override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: knob.frame, xRadius: Self.knobSize.height / 2, yRadius: Self.knobSize.height / 2).fill()
-    }
-
-    override func accessibilityValue() -> Any? { NSNumber(value: value) }
-    override func setAccessibilityValue(_ newValue: Any?) {
-        if let number = newValue as? NSNumber { _ = step(number.doubleValue - value) }
-    }
-    override func accessibilityMinValue() -> Any? { NSNumber(value: minValue) }
-    override func accessibilityMaxValue() -> Any? { NSNumber(value: maxValue) }
-    override func isAccessibilityEnabled() -> Bool { isEnabled }
-    override func accessibilityPerformIncrement() -> Bool { step(0.05) }
-    override func accessibilityPerformDecrement() -> Bool { step(-0.05) }
-    override func accessibilityFrame() -> NSRect { alignmentScreenFrame() ?? super.accessibilityFrame() }
-}
-
-/// Aygıt denetimi: Label (94 pt) + küçük açılır menü; seviyesi olanlarda altında kaydırıcı + yüzde (38 pt).
-@MainActor
-private final class DeviceControlView: FlippedView {
-    private let label: IconLabelView
+private final class DeviceControlView: GlassTile {
+    private let label: TextLabel
+    private let badge: SymbolBadge?
     private let picker = MenuField(frame: .zero, pullsDown: false)
-    private let slider: AlignedSlider?
-    private let value: TextLabel?
+    private let slider: LevelSlider?
     private let mixer: AudioMixerController
     private let input: Bool
     private let selector: AudioObjectPropertySelector
@@ -442,33 +254,25 @@ private final class DeviceControlView: FlippedView {
         self.mixer = mixer
         self.input = input
         self.selector = selector
-        label = IconLabelView(title, symbol: symbol)
-        if hasLevel {
-            let s = AlignedSlider(frame: .zero)
-            s.setAccessibilityLabel(title + " seviyesi")
-            slider = s
-            value = TextLabel("", font: Fonts.numericSmall, alignment: .right)
-            value?.setAccessibilityElement(true)
-        } else {
-            slider = nil
-            value = nil
-        }
-        super.init(frame: .zero)
+        label = TextLabel(title, font: NSFont.systemFont(ofSize: 12, weight: .semibold))
+        badge = hasLevel ? nil : SymbolBadge(symbol, size: 10, radius: 6, fill: NSColor(srgbRed: 0.78, green: 0.16, blue: 0.13, alpha: 1))
+        slider = hasLevel ? LevelSlider(symbol: symbol) : nil
+        super.init()
+        slider?.setAccessibilityLabel(title + " seviyesi")
         picker.controlSize = .small
-        picker.font = NSFont.systemFont(ofSize: 11)
+        picker.font = Fonts.caption2
         picker.setAccessibilityLabel(title)
         picker.target = self
         picker.action = #selector(pick(_:))
         slider?.target = self
         slider?.action = #selector(level(_:))
-        [label, picker, slider, value].compactMap { $0 }.forEach(addSubview)
+        ([badge, label, picker, slider] as [NSView?]).compactMap { $0 }.forEach(addSubview)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    private var rowHeight: CGFloat { MenuField.height(for: .small) }
-    var preferredHeight: CGFloat { rowHeight + (slider == nil ? 0 : 4 + 16) }
+    var preferredHeight: CGFloat { slider == nil ? 32 : 64 }
 
     func update(id: AudioObjectID, level: Float?) {
         let devices = mixer.devices.filter { input ? $0.input : $0.output }
@@ -480,80 +284,86 @@ private final class DeviceControlView: FlippedView {
                 picker.addItem(withTitle: device.name)
                 picker.lastItem?.tag = Int(device.id)
             }
+            needsLayout = true
         }
-        if picker.selectedTag() != Int(id) { picker.selectItem(withTag: Int(id)) }
-        if let slider, let value, let level {
-            if !isTracking { slider.doubleValue = Double(level) }
-            value.set("\(Int((level * 100).rounded()))%")
-        }
+        if picker.selectedTag() != Int(id) { picker.selectItem(withTag: Int(id)); needsLayout = true }
+        picker.toolTip = picker.titleOfSelectedItem
+        if let slider, let level, !isTracking { slider.doubleValue = Double(level) }
     }
 
     private var isTracking = false
 
     @objc private func pick(_ sender: NSPopUpButton) {
+        needsLayout = true
         mixer.selectDevice(AudioObjectID(sender.selectedTag()), selector: selector)
     }
 
-    @objc private func level(_ sender: AlignedSlider) {
+    @objc private func level(_ sender: LevelSlider) {
         let type = NSApp.currentEvent?.type
         isTracking = type != .leftMouseUp && (type == .leftMouseDown || type == .leftMouseDragged)
         mixer.setDeviceLevel(Float(sender.doubleValue), input: input)
-        value?.set("\(Int((sender.doubleValue * 100).rounded()))%")
     }
 
     override func layout() {
         super.layout()
-        let w = bounds.width
-        let ls = label.fittingSize
-        let row = rowHeight
-        label.frame = CGRect(x: 0, y: (row - ls.height) / 2, width: min(ls.width, 94), height: ls.height)
-        picker.setAlignmentFrame(CGRect(x: 94 + 8, y: 0, width: w - 94 - 8, height: row))
-        if let slider, let value {
-            value.frame = CGRect(x: w - 38, y: row + 4 + (16 - value.lineHeight) / 2, width: 38, height: value.lineHeight)
-            slider.setAlignmentFrame(CGRect(x: 0, y: row + 4, width: w - 38 - 8, height: 16))
+        let side: CGFloat = slider == nil ? 7 : 10, w = bounds.width
+        let row = slider == nil ? CGRect(x: 0, y: 0, width: w, height: bounds.height) : CGRect(x: 0, y: 7, width: w, height: 18)
+        var x = side
+        if let badge {
+            badge.frame = CGRect(x: x, y: (row.height - 20) / 2, width: 20, height: 20)
+            x += 20 + 8
         }
+        label.frame = CGRect(x: x, y: row.midY - label.lineHeight / 2, width: min(label.naturalWidth, max(w - x - side, 0)), height: label.lineHeight)
+        let pw = max(min(picker.preferredWidth, w - 11 - label.frame.maxX - 6), 0)
+        picker.setAlignmentFrame(pixelRect(CGRect(x: w - 11 - pw, y: row.midY - MenuField.height / 2, width: pw, height: MenuField.height)))
+        slider?.setAlignmentFrame(CGRect(x: 8, y: bounds.height - 8 - 28, width: max(w - 16, 0), height: 28))
     }
 }
 
-/// Uygulama satırı: 26 pt simge; ad + mini çıkış menüsü (en çok 142 pt) + "…" menüsü; kaydırıcı + yüzde + sessiz düğmesi.
+/// Uygulama satırı: simge; ad + çıkış menüsü; başında sessiz düğmesi olan dolgun kaydırıcı; sağda "…" menüsü. Ses oturumu
+/// olmayan uygulamada menünün yerinde durumu yazar.
 @MainActor
 private final class ApplicationRowView: FlippedView {
+    static let height: CGFloat = 52
     private var app: MixerApplication
     private let mixer: AudioMixerController
     private let icon = FramedImageView()
     private let name: TextLabel
     private let route = MenuField(frame: .zero, pullsDown: false)
-    private let more = AlignedPopUpButton(frame: .zero, pullsDown: true)
-    private let slider = AlignedSlider(frame: .zero)
-    private let value = TextLabel("", font: Fonts.numericSmall, alignment: .right)
+    private let moreCircle = RoundedView(radius: 11, fill: Glass.button)
+    private let more = FramedPopUpButton(frame: .zero, pullsDown: true)
+    private let slider = LevelSlider()
     private let mute = PlainButton()
-    private let muteIcon = SymbolView("speaker.wave.2", size: 13, color: Palette.primary)
-    private let noAudio = TextLabel("Ses oturumu yok", font: Fonts.caption2, color: Palette.tertiary)
-    private var hasAudio = true
+    private let muteIcon = SymbolView("speaker.wave.2.fill", size: 9, weight: .semibold, color: Glass.ink)
+    private let noAudio = TextLabel("Şu an ses çalmıyor", font: Fonts.caption2, color: Palette.secondary)
+    private let separator = SeparatorView()
+    var showsSeparator = false { didSet { separator.isHidden = !showsSeparator } }
     private var routeSignature: [String] = []
     private var isTracking = false
 
     init(app: MixerApplication, mixer: AudioMixerController) {
         self.app = app
         self.mixer = mixer
-        name = TextLabel(app.name, font: Fonts.caption)
+        name = TextLabel(app.name, font: Fonts.bodyEmphasized)
         super.init(frame: .zero)
         // SwiftUI `Image(nsImage:)`: AX'te etiketsiz görsel.
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.setAccessibilityElement(true)
         icon.setAccessibilityRole(.image)
         icon.setAccessibilityLabel("")
-        route.controlSize = .mini
-        route.font = NSFont.systemFont(ofSize: 9)
+        separator.isHidden = true
+        route.controlSize = .small
+        route.font = Fonts.caption2
         route.target = self
         route.action = #selector(routeChanged(_:))
         more.isBordered = false
-        more.controlSize = .regular
-        more.font = NSFont.systemFont(ofSize: 13)
-        (more.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
+        (more.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        more.contentTintColor = Palette.primary
+        moreCircle.isCapsule = true
+        moreCircle.stroke = (Palette.rim, 0.5)
         let menu = NSMenu()
         let head = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        head.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        head.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .bold))
         menu.addItem(head)
         menu.addItem(StatusMenuItem(title: "Varsayılan sesi geri yükle", keyEquivalent: "") { [weak self, mixer] in
             guard let self else { return }
@@ -570,28 +380,27 @@ private final class ApplicationRowView: FlippedView {
             let volume = self.mixer.volumes[self.app.id] ?? 1
             self.mixer.setApplicationVolume(volume == 0 ? 1 : 0, pid: self.app.id)
         }
-        [icon, name, route, more, slider, value, mute, noAudio].forEach(addSubview)
+        [separator, icon, name, route, noAudio, moreCircle, more, slider, mute].forEach(addSubview)
         update(app)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    var preferredHeight: CGFloat { 2 + 14 + 4 + 16 + (hasAudio ? 0 : 4 + noAudio.lineHeight) + 2 }
-
     func update(_ app: MixerApplication) {
         self.app = app
         let direct = DirectApplicationVolume.kind(for: app.bundleID)
         let audio = direct != nil || (mixer.supportsApplicationMixer && !app.processes.isEmpty)
-        if audio != hasAudio { hasAudio = audio; superview?.superview?.needsLayout = true }
         icon.image = app.icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
+        icon.alphaValue = audio ? 1 : 0.45
         name.set(app.name)
+        name.textColor = audio ? Palette.primary : Palette.secondary
         let devices = mixer.devices.filter(\.output)
         let signature = [""] + devices.map(\.uid)
         if signature != routeSignature {
             routeSignature = signature
             route.removeAllItems()
-            route.addItem(withTitle: "Varsayılan"); route.lastItem?.representedObject = ""
+            route.addItem(withTitle: "Varsayılan çıkış"); route.lastItem?.representedObject = ""
             for device in devices { route.addItem(withTitle: device.name); route.lastItem?.representedObject = device.uid }
         }
         let current = mixer.routes[app.id] ?? ""
@@ -599,6 +408,7 @@ private final class ApplicationRowView: FlippedView {
             route.selectItem(at: index)
         }
         route.isEnabled = mixer.supportsApplicationMixer && audio
+        route.isHidden = !audio
         let routeHelp = direct != nil ? "Farklı çıkış aygıtı macOS Sistem Sesi Kaydı izni gerektirir" : "Uygulama ses çıkışı; sistem sesi erişimi gerektirir"
         route.toolTip = routeHelp
         route.setAccessibilityHelp(routeHelp)
@@ -613,10 +423,9 @@ private final class ApplicationRowView: FlippedView {
             direct != nil ? "Uygulamanın kendi ses seviyesi" : "Uygulamanın tüm sesi; sistem sesi erişimi gerektirir"
         slider.toolTip = sliderHelp
         slider.setAccessibilityHelp(sliderHelp)
-        value.set("\(Int((volume * 100).rounded()))%")
-        muteIcon.set(volume == 0 ? "speaker.slash" : "speaker.wave.2", animated: false)
+        muteIcon.set(volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", animated: false)
         mute.isEnabled = audio
-        muteIcon.alphaValue = audio ? 1 : 0.5
+        mute.toolTip = volume == 0 ? "Sesi aç" : "Sesi kapat"
         mute.setAccessibilityLabel(app.name + (volume == 0 ? " sesini aç" : " sesini kapat"))
         mute.setAccessibilityEnabled(audio)
         noAudio.isHidden = audio
@@ -624,38 +433,33 @@ private final class ApplicationRowView: FlippedView {
     }
 
     @objc private func routeChanged(_ sender: NSPopUpButton) {
+        needsLayout = true
         mixer.setApplicationOutput(sender.selectedItem?.representedObject as? String ?? "", pid: app.id)
     }
 
-    @objc private func volumeChanged(_ sender: AlignedSlider) {
+    @objc private func volumeChanged(_ sender: LevelSlider) {
         let type = NSApp.currentEvent?.type
         isTracking = type != .leftMouseUp && (type == .leftMouseDown || type == .leftMouseDragged)
         mixer.setApplicationVolume(Float(sender.doubleValue), pid: app.id)
-        value.set("\(Int((sender.doubleValue * 100).rounded()))%")
     }
 
     override func layout() {
         super.layout()
-        let w = bounds.width
-        icon.frame = CGRect(x: 0, y: 2, width: 26, height: 26)
-        let x: CGFloat = 26 + 10
-        // Üst satır (HStack, aralık 8): ad, Spacer(4), çıkış menüsü (≤ 142), "…" menüsü; satır 14 pt.
-        let moreSize = more.intrinsicContentSize
-        let moreRect = CGRect(x: w - moreSize.width, y: 2 + (14 - moreSize.height) / 2, width: moreSize.width, height: moreSize.height)
-        more.setAlignmentFrame(moreRect)
-        let nameW = pixelCeil(name.exactWidth)
-        let routeH = route.intrinsicContentSize.height
-        let routeW = min(142, max(moreRect.minX - 8 - 4 - 8 - (x + nameW), 0))
-        let routeRect = CGRect(x: moreRect.minX - 8 - routeW, y: 2 + (14 - routeH) / 2, width: routeW, height: routeH)
-        route.setAlignmentFrame(routeRect)
-        name.frame = CGRect(x: x, y: 2 + (14 - name.lineHeight) / 2, width: min(nameW, max(routeRect.minX - 12 - x, 0)), height: name.lineHeight)
-        // Alt satır (HStack, aralık 8): kaydırıcı, yüzde (38), sessiz düğmesi; satır 16 pt.
-        let y2: CGFloat = 2 + 14 + 4
-        let ms = muteIcon.layoutSize
-        muteIcon.place(asLabelOf: mute, layoutOrigin: CGPoint(x: w - ms.width, y: y2 + (16 - ms.height) / 2))
-        value.frame = CGRect(x: mute.frame.minX - 8 - 38, y: y2 + (16 - value.lineHeight) / 2, width: 38, height: value.lineHeight)
-        slider.setAlignmentFrame(CGRect(x: x, y: y2, width: max(value.frame.minX - 8 - x, 0), height: 16))
-        noAudio.frame = CGRect(x: x, y: y2 + 16 + 4, width: w - x, height: noAudio.lineHeight)
+        let w = bounds.width, h = bounds.height
+        icon.frame = CGRect(x: 9, y: (h - 30) / 2, width: 30, height: 30)
+        moreCircle.frame = CGRect(x: w - 10 - 22, y: (h - 22) / 2, width: 22, height: 22)
+        more.frame = moreCircle.frame
+        let x: CGFloat = 9 + 30 + 9, right = moreCircle.frame.minX - 9
+        separator.frame = CGRect(x: x, y: 0, width: max(w - x, 0), height: 0.5)
+        let line = CGRect(x: x, y: 6, width: max(right - x, 0), height: 18)
+        let status = noAudio.isHidden ? route.preferredWidth : noAudio.naturalWidth
+        let sw = min(status, line.width * 0.6)
+        route.setAlignmentFrame(pixelRect(CGRect(x: right - 2 - sw, y: line.minY, width: sw, height: line.height)))
+        noAudio.frame = CGRect(x: right - 2 - sw, y: line.midY - noAudio.lineHeight / 2, width: sw, height: noAudio.lineHeight)
+        name.frame = CGRect(x: x + 1, y: line.midY - name.lineHeight / 2, width: max(min(name.naturalWidth, right - sw - 10 - x), 0), height: name.lineHeight)
+        slider.setAlignmentFrame(CGRect(x: x, y: line.maxY + 1, width: line.width, height: 20))
+        mute.frame = CGRect(x: x, y: line.maxY + 1, width: 22, height: 20)
+        muteIcon.frame = muteIcon.drawingFrame(centeredIn: CGRect(x: 1, y: 0, width: 20, height: 20))
     }
 }
 

@@ -418,6 +418,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
         } else {check(false,"actual native tracked-link context menu missing")}
         clips.didHide();clips.removeFromSuperview();linkHistory.stop();linkBoard.releaseGlobally()
 
+        checkLevelSlider(root)
         // Legacy scrollbars consume viewport width. The mixer document and its
         // row controls must fit that viewport, not the outer NSScrollView frame.
         let mixerFit=MixerPanelView(mixer:AudioMixerController(),settings:{})
@@ -557,6 +558,40 @@ private final class CountingSymbolDescriptionImage: NSImage {
     }
     /// Native action/serialization coverage, deliberately without a coordinator.
     /// This must not register login items or enable global app-closing monitors.
+    /// Dolgun kaydırıcı: tıklanan yere gider, simgeden tutunca sıçramaz, klavye/VoiceOver adımı %5'tir, kapalıyken değişmez.
+    private func checkLevelSlider(_ root: NSView) {
+        final class Target: NSObject { var values: [Double] = []; @objc func changed(_ s: LevelSlider) { values.append(s.doubleValue) } }
+        guard let window = root.window else { check(false, "slider host window missing"); return }
+        for axis in [LevelSlider.Axis.horizontal, .vertical] {
+            let slider = LevelSlider(axis: axis, symbol: "speaker.wave.2.fill"), target = Target()
+            slider.frame = axis == .horizontal ? CGRect(x: 10, y: 10, width: 220, height: 20) : CGRect(x: 10, y: 10, width: 46, height: 230)
+            slider.target = target; slider.action = #selector(Target.changed(_:))
+            root.addSubview(slider); slider.layoutSubtreeIfNeeded()
+            func event(_ type: NSEvent.EventType, _ distance: CGFloat) -> NSEvent {
+                let p = axis == .horizontal ? CGPoint(x: distance, y: 10) : CGPoint(x: 23, y: slider.bounds.height - distance)
+                return NSEvent.mouseEvent(with: type, location: slider.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            let lead: CGFloat = axis == .horizontal ? 20 : 30
+            func press(_ from: CGFloat, _ to: CGFloat) { window.postEvent(event(.leftMouseUp, to), atStart: true); slider.mouseDown(with: event(.leftMouseDown, from)) }
+            press(lead + 100, lead + 100)
+            check(abs(slider.doubleValue - 0.5) < 0.01, "\(axis) slider click does not move the fill to the pointer: \(slider.doubleValue)")
+            press(5, 5)
+            check(abs(slider.doubleValue - 0.5) < 0.01, "\(axis) slider jumps when its symbol is clicked: \(slider.doubleValue)")
+            press(5, 45)
+            check(abs(slider.doubleValue - 0.7) < 0.01, "\(axis) slider drag from the symbol loses its offset: \(slider.doubleValue)")
+            press(lead + 180, 900)
+            check(slider.doubleValue == 1, "\(axis) slider does not clamp at the maximum")
+            let sent = target.values.count
+            check(slider.accessibilityPerformDecrement() && abs(slider.doubleValue - 0.95) < 0.001 && target.values.count == sent + 1, "\(axis) slider accessibility step is not 5% or is not sent")
+            check(slider.accessibilityValueDescription() == "%95", "\(axis) slider does not describe its percentage")
+            slider.isEnabled = false
+            press(lead, lead)
+            check(!slider.accessibilityPerformIncrement() && abs(slider.doubleValue - 0.95) < 0.001, "disabled \(axis) slider changed its value")
+            while window.nextEvent(matching: [.leftMouseUp], until: .distantPast, inMode: .default, dequeue: true) != nil {}
+            slider.removeFromSuperview()
+        }
+    }
+
     /// Adaya çift tıklama (Pomodoro kanadını gizleme) yalnız boş yerde ve yazıların üstünde çalışır; düğmeler kendi
     /// tıklamasını korur. Gerçek bir panel penceresinde, koordinatörün kullandığı isabet yoluyla denetlenir.
     private func checkDoubleClickTargets(_ env: AppEnvironment) {

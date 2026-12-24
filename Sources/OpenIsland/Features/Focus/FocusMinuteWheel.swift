@@ -27,7 +27,8 @@ final class FocusMinuteWheel: NSView {
     private var lastTickValue: Int
     private var drag: (startY: CGFloat, startPosition: CGFloat, moved: Bool)?
 
-    init(value: Int, range: ClosedRange<Int>, rowHeight: CGFloat) {
+    /// `showsHighlight`: seçili satırın kapsülü (halkanın içindeki çarkta halka zaten seçimi çevreler).
+    init(value: Int, range: ClosedRange<Int>, rowHeight: CGFloat, showsHighlight: Bool = true) {
         self.range = range
         self.rowHeight = rowHeight
         self.value = min(max(value, range.lowerBound), range.upperBound)
@@ -42,7 +43,7 @@ final class FocusMinuteWheel: NSView {
         highlight.backgroundColor = NSColor(white: 1, alpha: 0.11).cgColor
         highlight.cornerRadius = 8
         highlight.cornerCurve = .continuous
-        layer?.addSublayer(highlight)
+        if showsHighlight { layer?.addSublayer(highlight) }
         layer?.addSublayer(content)
         // Üst ve alt kenarda satırlar kesilmek yerine solar (sabit maske, kare başı iş yok).
         fade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)

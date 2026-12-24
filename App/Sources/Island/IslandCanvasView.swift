@@ -221,9 +221,14 @@ final class IslandCanvasView: NSView {
         if closing {
             // Stage the destination before starting the clock. The outline
             // and removal fade must be sent in the same turn and transaction.
-            applySurface(layout: target.layout, presentation: target.presentation,
-                         spec: AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style),
-                         closing: outgoing)
+            let spec = AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style)
+            let restsEmpty = target.presentation == .idle || target.presentation == .peek(nil)
+            // Müzik çalmasa da ada müzik açıkkenki gibi kapanır: aynı yayla kanat boyuna iner, sonra çentiğe çekilir. Yalnız
+            // görüntüdür; fare alanı ve durum hemen kapalı adanınkidir, çalmayan müzik gösterilmez.
+            let passesWings = surfacePresentation.isExpanded && restsEmpty && style != .reduced && model.metrics.style == .notch
+                && !model.metrics.usesNotchLight && !model.machine.context.isFullscreen
+            applySurface(layout: target.layout, presentation: target.presentation, spec: spec, closing: outgoing,
+                         through: passesWings ? IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics) : nil)
             if nativeSurface?.ownsPath == true { CATransaction.flush() }
         }
         // The model keeps its pointer-exit grace. It no longer sends a
@@ -287,7 +292,7 @@ final class IslandCanvasView: NSView {
     }
 
     private func applySurface(layout: IslandLayout, presentation: IslandPresentation, spec: SpringSpec,
-                              closing outgoing: ContentSlot? = nil) {
+                              closing outgoing: ContentSlot? = nil, through waypoint: IslandLayout? = nil) {
         let previousPresentation = surfacePresentation
         let wasExpanded = previousPresentation.isExpanded
         let wasDropTarget = surfacePresentation == .dropTarget
@@ -301,21 +306,28 @@ final class IslandCanvasView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         media.retarget(presentation: presentation, metrics: model.metrics, spec: spec, style: style, at: start,
-                       closingFrom: model.isHoverCollapse && presentation == .compact(.media) && wasExpanded
+                       closingFrom: wasExpanded && (presentation == .compact(.media) || presentation == .peek(.media))
                            ? previousPresentation : nil,
                        openingFrom: presentation.isExpanded && !wasExpanded ? width.value : nil)
-        nativeSurface?.morph(to: .init(width: layout.size.width, height: layout.size.height,
-                                     topRadius: layout.topCornerRadius, bottomRadius: layout.bottomCornerRadius,
-                                     topInset: layout.topInset), spec: spec, at: start)
+        func pose(_ layout: IslandLayout) -> NativeSurfaceMotion.Pose {
+            .init(width: layout.size.width, height: layout.size.height, topRadius: layout.topCornerRadius,
+                  bottomRadius: layout.bottomCornerRadius, topInset: layout.topInset)
+        }
+        // Ara durak varsa son hedef gecikmeli yaydır: yay bu sürede durağa oturur (kalan < 0,3 pt). İki adım tek yörüngedir;
+        // zamanlayıcı yoktur ve sonraki kapanışta hazır yörünge kullanılır.
+        let last = waypoint == nil ? spec : SpringSpec(response: spec.response, damping: spec.damping, delay: spec.response * 1.6)
+        nativeSurface?.morph(to: pose(layout), spec: last, through: waypoint.map { (pose($0), spec) }, at: start)
         if model.metrics.style == .notch, window?.isVisible == true, wasExpanded != presentation.isExpanded,
            let nativeSurface, nativeSurface.ownsPath {
             media.submitCoverMotion(canvasWidth: bounds.width, shell: nativeSurface.snapshot(at: start), at: start)
         }
-        width.animate(to: layout.size.width, spec: spec)
-        height.animate(to: layout.size.height, spec: spec)
-        topRadius.animate(to: layout.topCornerRadius, spec: spec)
-        bottomRadius.animate(to: layout.bottomCornerRadius, spec: spec)
-        topInset.animate(to: layout.topInset, spec: spec)
+        for (layout, spec) in [waypoint.map { ($0, spec) }, (layout, last)].compactMap({ $0 }) {
+            width.animate(to: layout.size.width, spec: spec)
+            height.animate(to: layout.size.height, spec: spec)
+            topRadius.animate(to: layout.topCornerRadius, spec: spec)
+            bottomRadius.animate(to: layout.bottomCornerRadius, spec: spec)
+            topInset.animate(to: layout.topInset, spec: spec)
+        }
         if (!wasExpanded && presentation.isExpanded) || (!wasDropTarget && presentation == .dropTarget) {
             let key: ContentKey = presentation.isExpanded ? .expanded : .dropTarget
             slots.first { $0.key == key && !$0.isRemoving }?.setVisible(true, spec: AppMotion.contentIn(style), at: start)

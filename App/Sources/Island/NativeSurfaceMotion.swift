@@ -17,6 +17,12 @@ final class NativeSurfaceMotion {
         var topInset: CGFloat
         var scale: CGFloat = 1
 
+        func isVisuallyEqual(to other: Pose) -> Bool {
+            abs(width - other.width) < 0.01 && abs(height - other.height) < 0.01 && abs(topRadius - other.topRadius) < 0.01
+                && abs(bottomRadius - other.bottomRadius) < 0.01 && abs(topInset - other.topInset) < 0.01
+                && abs(scale - other.scale) < 0.00001
+        }
+
         func path(canvasWidth: CGFloat, style: IslandStyle) -> CGPath {
             let rect = CGRect(x: (canvasWidth - width * scale) / 2, y: topInset * scale,
                               width: width * scale, height: height * scale)
@@ -84,8 +90,11 @@ final class NativeSurfaceMotion {
         setPath(pose.path(canvasWidth: canvasWidth, style: style))
     }
 
-    func morph(to pose: Pose, spec: SpringSpec, relaxSpec: SpringSpec? = nil, at time: CFTimeInterval? = nil) {
+    /// `through`: önce varılan ara durak; bu durumda `spec` gecikmelidir ve son hedefi başlatır.
+    func morph(to pose: Pose, spec: SpringSpec, relaxSpec: SpringSpec? = nil, through waypoint: (pose: Pose, spec: SpringSpec)? = nil,
+               at time: CFTimeInterval? = nil) {
         synchronize(at: time)
+        if let waypoint { state.morph(to: waypoint.pose, spec: waypoint.spec) }
         state.morph(to: pose, spec: spec)
         if let relaxSpec { state.scale.animate(to: pose.scale, spec: relaxSpec) }
         submit()
@@ -206,13 +215,24 @@ final class NativeSurfaceMotion {
         // trajectory at the display's full rate, without client-side callbacks.
         let dt = 1.0 / 240
         var elapsed = 0.0
+        // Yayın kuyruğunda ve ara durakta gövde 0,01 pt'den az oynar: o örnekler atlanır, CA aradaki çizgiyi kendisi çizer.
+        // Hareket yeniden başlayınca bir önceki örnek de eklenir, böylece başlangıç anı kaymaz.
+        var kept = future.pose, skipped: (pose: Pose, time: Double)?
+        func append(_ pose: Pose, _ time: Double) -> Bool {
+            let path = pose.path(canvasWidth: canvasWidth, style: style)
+            guard Self.topology(path) == topology else { return false }
+            paths.append(path); times.append(time); kept = pose
+            return true
+        }
         while future.isActive && elapsed < 4 {
             future.step(dt); elapsed += dt
-            let path = future.pose.path(canvasWidth: canvasWidth, style: style)
-            guard Self.topology(path) == topology else {
-                return nil
+            let pose = future.pose
+            if future.isActive, pose.isVisuallyEqual(to: kept) { skipped = (pose, elapsed); continue }
+            if let previous = skipped {
+                skipped = nil
+                guard append(previous.pose, previous.time) else { return nil }
             }
-            paths.append(path); times.append(elapsed)
+            guard append(pose, elapsed) else { return nil }
         }
         guard !future.isActive else { return nil }
         return Trajectory(start: state, paths: paths,

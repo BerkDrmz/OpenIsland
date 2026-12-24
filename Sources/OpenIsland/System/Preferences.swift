@@ -200,7 +200,8 @@ final class Preferences {
         hiddenCalendars = defaults.stringArray(forKey: "hiddenCalendars") ?? []
         let lead = defaults.object(forKey: "meetingLeadMinutes") as? Int ?? 5
         meetingLeadMinutes = MeetingRules.leadMinutes.contains(lead) ? lead : 5
-        notchLight = bool("notchLight", true)
+        // Varsayılan kanatlardır: ada her sekmeden müzik gibi, kapak ve nabız kanatlara taşınarak kapanır.
+        notchLight = bool("notchLight", false)
         checksForUpdates = bool("checksForUpdates", false)
         unlockNotices = bool("unlockNotices", true)
         fullscreenBehavior = FullscreenBehavior(rawValue: defaults.string(forKey: "fullscreenBehavior") ?? "") ?? .smart

@@ -140,6 +140,65 @@ import IslandCore
             check(!motion.lastPreparationWasCached && motion.cachedTrajectoryCount <= 1,
                   "screen/style change did not invalidate cached geometry")
         }
+        // The no-music close: one trajectory that equals the close to the wings until the stop, then ends at the notch.
+        do {
+            var metrics = NotchMetrics(notchSize: CGSize(width: 185, height: 33.4), style: .notch)
+            metrics.tabStripHeight = IslandLayoutEngine.TabStrip.totalHeight
+            func pose(_ presentation: IslandPresentation) -> NativeSurfaceMotion.Pose {
+                let l = IslandLayoutEngine.layout(for: presentation, metrics: metrics)
+                return .init(width: l.size.width, height: l.size.height, topRadius: l.topCornerRadius,
+                             bottomRadius: l.bottomCornerRadius, topInset: l.topInset)
+            }
+            for motionStyle in [MotionStyle.natural, .expressive] {
+                var clock: CFTimeInterval = 100
+                let spec = AppMotion.panelClosing(motionStyle), stop = spec.response * 1.6
+                let last = SpringSpec(response: spec.response, damping: spec.damping, delay: stop)
+                let a = CAShapeLayer(), b = CAShapeLayer(), c = CAShapeLayer(), d = CAShapeLayer()
+                let playing = NativeSurfaceMotion(surface: a, mask: b, pose: pose(.expanded(.nook)), canvasWidth: 760, style: .notch, now: { clock })
+                let empty = NativeSurfaceMotion(surface: c, mask: d, pose: pose(.expanded(.nook)), canvasWidth: 760, style: .notch, now: { clock })
+                playing.morph(to: pose(.compact(.media)), spec: spec)
+                // Dropping invisible samples must not move the drawn outline: CA's linear path against the exact spring.
+                func drawnMatches(_ motion: NativeSurfaceMotion, _ layer: CAShapeLayer, _ name: String) {
+                    let animation = layer.animation(forKey: NativeSurfaceMotion.animationKey) as! CAKeyframeAnimation
+                    let paths = (animation.values as! [CGPath]).map(\.boundingBoxOfPath)
+                    let times = animation.keyTimes!.map { $0.doubleValue * animation.duration }
+                    check(zip(times, times.dropFirst()).allSatisfy { $0 < $1 } && times.last == animation.duration, "\(name): key times are not increasing")
+                    check(Double(paths.count) < animation.duration * 240 * 0.8, "\(name): invisible samples are still submitted (\(paths.count))")
+                    var worst: CGFloat = 0, i = 1
+                    for step in 1..<Int(animation.duration * 240) {
+                        let t = Double(step) / 240 // the original sample times
+                        while i < times.count - 1, times[i] < t { i += 1 }
+                        let k = (t - times[i - 1]) / (times[i] - times[i - 1])
+                        let exact = motion.pose(at: clock + t).path(canvasWidth: 760, style: .notch).boundingBoxOfPath
+                        worst = max(worst, abs(paths[i - 1].width + (paths[i].width - paths[i - 1].width) * k - exact.width),
+                                    abs(paths[i - 1].height + (paths[i].height - paths[i - 1].height) * k - exact.height))
+                    }
+                    check(worst < 0.03, "\(name): drawn outline leaves the spring by \(worst) pt")
+                    print("\(name): \(paths.count) samples / \(Int(animation.duration * 240)), worst \(worst) pt")
+                }
+                drawnMatches(playing, a, "\(motionStyle) close")
+                for round in 0..<2 {
+                    empty.morph(to: pose(.idle), spec: last, through: (pose(.compact(.media)), spec))
+                    check(empty.ownsPath && c.animationKeys()?.count == 1, "\(motionStyle): the two-step close is not one animation")
+                    check(empty.lastPreparationWasCached == (round == 1), "\(motionStyle): the two-step close is recomputed on every close")
+                    if round == 0 {
+                        drawnMatches(empty, c, "\(motionStyle) close without music")
+                        for i in 0...40 { compare(empty.pose(at: clock + stop * Double(i) / 41), playing.pose(at: clock + stop * Double(i) / 41)) }
+                        let wings = empty.pose(at: clock + stop)
+                        check(abs(wings.width - pose(.compact(.media)).width) < 0.6 && abs(wings.height - pose(.compact(.media)).height) < 0.6,
+                              "\(motionStyle): the close did not settle at the wings: \(wings)")
+                        check(empty.pose(at: clock + stop + 4) == pose(.idle), "\(motionStyle): the close did not end at the notch")
+                        clock += 5
+                        empty.morph(to: pose(.expanded(.nook)), spec: AppMotion.panelOpening(motionStyle))
+                        clock += 5
+                    }
+                }
+                // Reopening during the stop drops the pending tuck.
+                clock += stop / 2
+                empty.morph(to: pose(.expanded(.nook)), spec: AppMotion.panelOpening(motionStyle))
+                check(empty.pose(at: clock + 5) == pose(.expanded(.nook)), "\(motionStyle): a reopened island still tucked into the notch")
+            }
+        }
         print("PASS: \(checks) native surface spring, mask, retarget, fallback-bound and ownership checks")
     }
 }

@@ -358,7 +358,7 @@ Canlı değerleri 26 Kasım 2026'da kullanıcı isteğiyle ~%20 yavaşlatıldı 
 değerlerle yapılmıştır.
 
 **Cihazda ölçülen (Canlı, Revizyon 18, ekrandan 13 ms aralıkla örnekleme):** açılışta alt kenar 0,15 sn'de hedefin
-%98'ine varır, 0,21 sn'de tepeye ulaşır (2,5 pt ≈ %2 aşım); kapanış ~0,15–0,2 sn. (NotchNook ölçümü: açılış tepesi
+%98'ine varır, 0,21 sn'de tepeye ulaşır (2,5 pt ≈ %2 aşım); kapanış ~0,15–0,2 sn. Günlük uygulamada her sekme, müzik çalarken Medya'nın kapandığı gibi kapanır: ada kanat boyuna iner, kapak ve nabız kanatlara taşınır. Müzik yokken aynı hareketin ardından (~0,37 sn) çentiğe çekilir (tek yörünge, `applySurface(through:)`). (NotchNook ölçümü: açılış tepesi
 0,26 sn, %5,6 aşım; kapanış 0,22 sn.)
 
 İçerik geçişi ölçek kullanmaz (açılır pencere hissi vermemesi için): yüzey büyümeye başladıktan hemen sonra
@@ -415,9 +415,9 @@ Ortak ölçüler: içerik boşluğu 10 pt, başlık–içerik arası 2 pt, başl
 
 Görsel panel (tuval) 766 × 258 → 766 × 244 → 758 × 240 pt.
 
-**Nook takvim widget'ı** (170 × 88 pt):
-- solda ay kısaltması (sistem dili), sağda bugünü merkeze alan 5 günlük şerit (bugün sistem vurgu renginde,
-  seçili gün dairede); altta seçili günün en fazla 2 etkinliği + "+N";
+**Nook takvim karosu** (88 pt yüksek, genişliği kalan alan):
+- solda ayın tam adı (sistem dili), sağda bugünü merkeze alan 5 günlük şerit (bugün kırmızı dairede);
+  altta seçili günün en fazla 2 etkinliği takvim renginde kapsüllerde, gerekirse "Katıl" ve "+N etkinlik";
 - izin yoksa "Takvimini bağla": karar verilmemişse izin sorar, reddedilmişse Sistem Ayarları'nı açar;
 - ay adı ve boş durum Takvim'i, etkinlik o etkinliği açar.
 
@@ -519,7 +519,7 @@ Görsel panel (tuval) 766 × 258 → 766 × 244 → 758 × 240 pt.
 
 ### 6.4 Quick Mirror
 `AVCaptureSession` (.high) + `AVCaptureVideoPreviewLayer`; bağlantıda `isVideoMirrored = true`,
-150 pt daire maskesi. Oturum yalnızca Ayna sekmesi görünürken çalışır (`onAppear/onDisappear`),
+önizleme günlük uygulamada 140 pt yüksekliğindeki yuvarlatılmış karoyu doldurur (SwiftUI uygulamasında 150 pt daire). Oturum yalnızca Ayna sekmesi görünürken çalışır (`onAppear/onDisappear`),
 böylece yeşil kamera LED'i sekmeden çıkınca söner. Kare işlenmez/kaydedilmez.
 Oturum çalışma hatası veya kamera ayrılması dinlenir; Ayna açıkken kamera baştan bağlanır (en fazla 2 deneme, sonra "Yeniden dene"; Revizyon 28).
 
@@ -532,8 +532,8 @@ Oturum çalışma hatası veya kamera ayrılması dinlenir; Ayna açıkken kamer
 - **Odak zamanlayıcısı** (4 Aralık 2026'dan beri tek süre, mola yok): bitiş anı `Date` olarak tutulur (uyku/saat
   kaymasına dayanıklı); tek bir `Task.sleep(bitişe kadar)`; bitince ses + bildirim, zamanlayıcı başa döner. Süre,
   iPhone Saat uygulamasındaki gibi bir dakika çarkıyla seçilir (`FocusMinuteWheel`: 8 yeniden kullanılan metin katmanı,
-  yalnız çevrilirken iş yapar; trackpad'de dokunsal tık). Çalışırken panelde geri sayım, bitiş saati, "İptal" ve
-  çevresinde ilerleme halkası olan "Duraklat" görünür. Ada kapalıyken kanatlarda halka + geri sayım. Oturum
+  yalnız çevrilirken iş yapar; trackpad'de dokunsal tık). Günlük uygulamada çark 76 pt'lik halkanın içindedir; çalışırken
+  yerini geri sayım alır ve halka kalan süreyle kısalır, yanında bitiş saati, "Duraklat" ve "İptal" durur. Ada kapalıyken kanatlarda halka + geri sayım. Oturum
   (çalışıyor / duraklatıldı) yalnızca durum değişiminde `UserDefaults`'a yazılır ve yeniden açılışta sürdürülür
   (`FocusSessionRestore`, IslandCore, testli): çalışan oturum aynı bitişe hizalanır, duraklatılmış oturum kalan
   süreyle döner, kapalıyken süresi dolan oturum sessizce başa döner (ses/bildirim yok). Eski sürümden molada kalmış

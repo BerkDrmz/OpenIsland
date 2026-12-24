@@ -273,6 +273,8 @@ final class PillButton: PlainButton {
     var cornerRadius: CGFloat = 6 { didSet { background.layer?.cornerRadius = cornerRadius; background.isCapsule = cornerRadius > 8 } }
     var rim: NSColor? { didSet { background.stroke = rim.map { ($0, 0.5) } } }
     var symbolColor: NSColor = Palette.primary { didSet { icon?.contentTintColor = symbolColor } }
+    var textColor: NSColor = Palette.primary { didSet { label?.textColor = textColor } }
+    var fill: NSColor = Palette.fill { didSet { background.fill = selected ? Palette.fillHover : fill } }
 
     init(_ title: String?, symbol: String? = nil, emphasized: Bool = false, action: @escaping () -> Void) {
         icon = symbol.map { SymbolView($0, size: 10, weight: .medium, color: Palette.primary) }
@@ -295,14 +297,26 @@ final class PillButton: PlainButton {
 
     func setSelected(_ value: Bool) {
         selected = value
-        background.fill = value ? Palette.fillHover : Palette.fill
+        background.fill = value ? Palette.fillHover : fill
         setAccessibilityValue(NSNumber(value: value ? 1 : 0))
     }
+
+    func set(symbol: String) { icon?.set(symbol, animated: false); needsLayout = true }
+
+    /// Karo üstündeki cam düğme: dolu kapsül ve ince kenar ışığı.
+    func applyGlass(height: CGFloat) {
+        cornerRadius = height / 2
+        background.isCapsule = true
+        fill = Glass.button
+        rim = Palette.rim
+    }
+
+    private var showsText: Bool { label.map { !$0.stringValue.isEmpty } ?? false }
 
     var preferredWidth: CGFloat {
         let iconW = icon?.intrinsicContentSize.width ?? 0
         let textW = label.map { pixelCeil($0.exactWidth) } ?? 0
-        return 16 + iconW + textW + (icon != nil && label != nil ? 4 : 0)
+        return 16 + iconW + textW + (icon != nil && showsText ? 4 : 0)
     }
 
     override func layout() {
@@ -310,8 +324,8 @@ final class PillButton: PlainButton {
         background.frame = bounds
         let iconW = icon?.intrinsicContentSize.width ?? 0
         let textW = label.map { pixelCeil($0.exactWidth) } ?? 0
-        let spacing: CGFloat = icon != nil && label != nil ? 4 : 0
-        var x = max(8, (bounds.width - iconW - spacing - textW) / 2)
+        let spacing: CGFloat = icon != nil && showsText ? 4 : 0
+        var x = max(showsText ? 8 : 0, (bounds.width - iconW - spacing - textW) / 2)
         if let icon {
             let s = icon.intrinsicContentSize
             icon.frame = pixelRect(CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height))

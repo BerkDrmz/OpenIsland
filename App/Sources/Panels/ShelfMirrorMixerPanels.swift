@@ -9,15 +9,18 @@ import IslandCore
 @MainActor
 final class ShelfPanelView: FlippedView, IslandPanel {
     private let shelf: ShelfStore
+    private let emptyTile = GlassTile()
     private let empty = PlaceholderStack(symbol: "tray", title: "Dosyaları çentiğe sürükleyin",
-        detail: "Raftaki dosyaları seçip Quick Look ile önizleyebilir, topluca herhangi bir uygulamaya, Finder'a veya AirDrop'a bırakabilirsiniz.",
+        detail: "Raftakileri önizleyebilir, topluca bir uygulamaya, Finder'a veya AirDrop'a bırakabilirsiniz.",
         maxDetailWidth: IslandLayoutEngine.Shelf.emptyTextWidth)
     private let scroll = NSScrollView()
     private let document = FlippedView()
     private var cells: [ShelfItem.ID: ShelfItemCell] = [:]
     private let status = TextLabel("", font: Fonts.caption2, color: Palette.tertiary, truncation: .byTruncatingMiddle)
-    private let selectAll: PlainButton
-    private let selectAllLabel = TextLabel("", font: Fonts.caption2, color: Palette.secondary)
+    private let selectAll = PillButton("", action: {})
+    /// Eylemler tek kapsülde durur (göz, AirDrop, kopyala, işlemler, kaldır).
+    private let toolbar = RoundedView(radius: ShelfPanelView.barHeight / 2, fill: Glass.button)
+    private static let barHeight: CGFloat = 24
     private var actions: [PlainButton] = []
     private let operations = NSPopUpButton(frame: .zero, pullsDown: true)
     private var isShown = false
@@ -28,22 +31,22 @@ final class ShelfPanelView: FlippedView, IslandPanel {
 
     init(shelf: ShelfStore) {
         self.shelf = shelf
-        selectAll = PlainButton()
         super.init(frame: .zero)
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = false
         scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = .none
         scroll.documentView = document
-        selectAll.addSubview(selectAllLabel)
-        selectAllLabel.setAccessibilityElement(false)
+        selectAll.applyGlass(height: Self.barHeight)
+        toolbar.isCapsule = true
+        toolbar.stroke = (Palette.rim, 0.5)
         selectAll.action = { [weak self] in
             guard let self else { return }
             self.shelf.selection.count == self.shelf.items.count ? self.shelf.clearSelection() : self.shelf.selectAll()
         }
         for (symbol, title) in [("eye", "Önizle"), ("antenna.radiowaves.left.and.right", "AirDrop"), ("doc.on.doc", "Kopyala"), ("trash", "Kaldır")] {
             let button = PlainButton { [weak self] in self?.perform(title) }
-            let icon = SymbolView(symbol, size: 10, weight: .medium, color: Palette.secondary)
+            let icon = SymbolView(symbol, size: 11, weight: .medium, color: title == "Kaldır" ? Glass.softRed : Palette.primary)
             button.addSubview(icon)
             button.toolTip = title
             button.setAccessibilityLabel(title)
@@ -54,9 +57,10 @@ final class ShelfPanelView: FlippedView, IslandPanel {
         (operations.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         operations.toolTip = "İşlemler: zip'le, arşivi aç, resmi sıkıştır, yolu kopyala"
         operations.setAccessibilityLabel("İşlemler")
-        [empty, scroll, status, selectAll].forEach(addSubview)
-        actions.forEach(addSubview)
-        addSubview(operations)
+        emptyTile.addSubview(empty)
+        [emptyTile, scroll, selectAll, status, toolbar].forEach(addSubview)
+        // Çizimdeki sıra: işlemler menüsü "Kaldır"dan önce gelir.
+        (actions.dropLast() + [operations] + actions.suffix(1)).forEach(toolbar.addSubview)
     }
 
     @available(*, unavailable)
@@ -79,9 +83,8 @@ final class ShelfPanelView: FlippedView, IslandPanel {
 
     private func update() {
         let isEmpty = shelf.items.isEmpty
-        empty.isHidden = !isEmpty
-        [scroll, status, selectAll, operations].forEach { $0.isHidden = isEmpty }
-        actions.forEach { $0.isHidden = isEmpty }
+        emptyTile.isHidden = !isEmpty
+        [scroll, status, selectAll, toolbar].forEach { $0.isHidden = isEmpty }
         // SwiftUI'de `onAppear(shelf.panelDidAppear)` yalnız dolu raf görünümündedir.
         if !isEmpty, isShown, !announcedAppear { announcedAppear = true; shelf.panelDidAppear() }
         if isEmpty { announcedAppear = false }
@@ -99,61 +102,57 @@ final class ShelfPanelView: FlippedView, IslandPanel {
         }
         let scope = shelf.selection.isEmpty ? "\(shelf.items.count) öğe" : "\(shelf.selection.count) / \(shelf.items.count) seçili"
         status.set(shelf.operationStatus ?? scope)
-        status.textColor = shelf.operationStatus == nil ? Palette.tertiary : Palette.secondary
-        selectAllLabel.set(shelf.selection.count == shelf.items.count ? "Seçimi kaldır" : "Tümünü seç")
-        selectAll.setAccessibilityLabel(selectAllLabel.stringValue)
+        status.textColor = shelf.operationStatus == nil ? Palette.secondary : Palette.primary
+        let selectTitle = shelf.selection.count == shelf.items.count ? "Seçimi kaldır" : "Tümünü seç"
+        selectAll.set(title: selectTitle)
+        selectAll.setAccessibilityLabel(selectTitle)
         let targets = shelf.actionTargets
         let ops = shelf.availableOperations(for: targets)
         let menu = NSMenu()
         let head = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         head.image = NSImage(systemSymbolName: "wand.and.stars", accessibilityDescription: "İşlemler")?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
         menu.addItem(head)
         for op in ops { menu.addItem(StatusMenuItem(title: op.title, keyEquivalent: "") { [shelf] in shelf.perform(op, on: targets) }) }
         operations.menu = menu
         operations.isEnabled = !(ops.isEmpty || shelf.isOperationRunning)
-        operations.contentTintColor = Palette.secondary
+        operations.contentTintColor = Palette.primary
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        empty.frame = bounds
-        let barH: CGFloat = 18
-        let scrollH = bounds.height - barH - Spacing.s
+        emptyTile.frame = bounds
+        empty.frame = emptyTile.bounds.insetBy(dx: Spacing.s, dy: 0)
+        let barH = Self.barHeight
+        let scrollH = bounds.height - barH - Glass.gap
         scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: scrollH)
         var x: CGFloat = 0
         for item in shelf.items {
             guard let cell = cells[item.id] else { continue }
-            let size = cell.preferredSize
-            cell.frame = CGRect(x: x, y: (scrollH - size.height) / 2, width: size.width, height: size.height)
-            x += size.width + Spacing.xs
+            cell.frame = CGRect(x: x, y: 0, width: IslandLayoutEngine.Shelf.tileSize.width, height: scrollH)
+            x += IslandLayoutEngine.Shelf.tileSize.width + Spacing.xs
         }
         document.frame = CGRect(x: 0, y: 0, width: max(x - Spacing.xs, scroll.contentSize.width), height: scrollH)
-        let by = bounds.height - barH
-        // Sağdan: işlemler menüsü + 4 düğme (22 × 18), aralık 12.
-        var right = bounds.width
-        operations.frame = CGRect(x: right - 22, y: by, width: 22, height: barH)
-        right -= 22 + Spacing.m
-        for button in actions.reversed() {
-            button.frame = CGRect(x: right - 22, y: by, width: 22, height: barH)
-            if let icon = button.subviews.first as? SymbolView {
-                icon.frame = icon.drawingFrame(centeredIn: CGRect(x: 0, y: 0, width: 22, height: barH))
-            }
-            right -= 22 + Spacing.m
+        let by = bounds.height - barH, slot: CGFloat = 27
+        let buttons = toolbar.subviews
+        toolbar.frame = CGRect(x: bounds.width - CGFloat(buttons.count) * slot - 6, y: by, width: CGFloat(buttons.count) * slot + 6, height: barH)
+        for (index, button) in buttons.enumerated() {
+            button.frame = CGRect(x: 3 + CGFloat(index) * slot, y: 0, width: slot, height: barH)
+            if let icon = button.subviews.first as? SymbolView { icon.frame = icon.drawingFrame(centeredIn: button.bounds) }
         }
-        let sw = min(status.naturalWidth, max(right - selectAllLabel.naturalWidth - 2 * Spacing.m, 0))
-        status.frame = CGRect(x: 0, y: by + (barH - status.lineHeight) / 2, width: sw, height: status.lineHeight)
-        let ax = sw + Spacing.m
-        selectAll.frame = CGRect(x: ax, y: by + (barH - selectAllLabel.lineHeight) / 2, width: selectAllLabel.naturalWidth, height: selectAllLabel.lineHeight)
-        selectAllLabel.frame = selectAll.bounds
+        let aw = selectAll.preferredWidth + 6
+        selectAll.frame = CGRect(x: 0, y: by, width: aw, height: barH)
+        let sx = aw + Spacing.s
+        status.frame = CGRect(x: sx, y: by + (barH - status.lineHeight) / 2,
+                              width: max(min(status.naturalWidth, toolbar.frame.minX - Spacing.s - sx), 0), height: status.lineHeight)
     }
 }
 
-/// Raf öğesi: 52 pt küçük resim/simge + ad; seçili: vurgu dolgu + kontur; hover: dolgu. Tıklama/çift tıklama/
+/// Raf öğesi: kendi cam karosunda küçük resim/simge + ad; seçili: mavi çizgi; hover: açık yüzey. Tıklama/çift tıklama/
 /// ⌘⇧ seçim, sağ tık menüsü ve çok öğeli sürükleme oturumu.
 @MainActor
-private final class ShelfItemCell: RoundedView, NSDraggingSource, TransientStateResettable {
+private final class ShelfItemCell: GlassTile, NSDraggingSource, TransientStateResettable {
     func resetTransientState() { if isHovering { isHovering = false } }
 
     private let shelf: ShelfStore
@@ -168,7 +167,7 @@ private final class ShelfItemCell: RoundedView, NSDraggingSource, TransientState
 
     init(shelf: ShelfStore) {
         self.shelf = shelf
-        super.init(radius: Spacing.cardRadius - 4, fill: .clear)
+        super.init(radius: 14)
         image.imageScaling = .scaleProportionallyUpOrDown
         [image, symbol, name].forEach(addSubview)
         name.setAccessibilityElement(false)
@@ -179,8 +178,6 @@ private final class ShelfItemCell: RoundedView, NSDraggingSource, TransientState
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    var preferredSize: CGSize { CGSize(width: 68 + 12, height: 52 + Spacing.xs + name.lineHeight + 12) }
 
     func configure(item: ShelfItem, thumbnail: NSImage?, isSelected: Bool) {
         self.item = item
@@ -211,17 +208,18 @@ private final class ShelfItemCell: RoundedView, NSDraggingSource, TransientState
     }
 
     private func updateColors() {
-        fill = isSelected ? NSColor.controlAccentColor.withAlphaComponent(0.28) : (isHovering ? Palette.fill : .clear)
-        stroke = isSelected ? (NSColor.controlAccentColor.withAlphaComponent(0.7), 1) : nil
+        outline = isSelected ? Glass.blue : nil
+        isHighlighted = isHovering
         name.textColor = isSelected ? Palette.primary : Palette.secondary
     }
 
     override func layout() {
         super.layout()
-        let box = CGRect(x: (bounds.width - 52) / 2, y: 6, width: 52, height: 52)
+        let side = max(bounds.height - 7 - 3 - name.lineHeight - 6, 0)
+        let box = CGRect(x: (bounds.width - side) / 2, y: 7, width: side, height: side)
         image.frame = box
         symbol.frame = symbol.drawingFrame(centeredIn: box)
-        name.frame = CGRect(x: 6, y: 6 + 52 + Spacing.xs, width: 68, height: name.lineHeight)
+        name.frame = CGRect(x: 6, y: box.maxY + 3, width: max(bounds.width - 12, 0), height: name.lineHeight)
     }
 
     override func updateTrackingAreas() {
@@ -301,19 +299,22 @@ private final class ShelfItemCell: RoundedView, NSDraggingSource, TransientState
 
 // MARK: - Ayna
 
-/// Quick Mirror (SwiftUI `MirrorPanel`): dairesel kamera önizlemesi + başlık, kamera menüsü ve açıklama.
+/// Ayna: kamera önizlemesi karoyu doldurur; kamera seçimi ve gizlilik notu görüntünün üstündedir.
 @MainActor
 final class MirrorPanelView: FlippedView, IslandPanel {
     private let mirror: CameraMirror
-    private let circle = RoundedView(radius: IslandLayoutEngine.Mirror.previewSize / 2, fill: Palette.fill)
+    private let screen = RoundedView(radius: 18, fill: NSColor(srgbRed: 0.1, green: 0.1, blue: 0.106, alpha: 1))
     private let preview = CameraPreview.PreviewView()
-    private let stateIcon = SymbolView("web.camera", size: 26, color: Palette.tertiary)
+    private let stateIcon = SymbolView("web.camera", size: 22, color: Palette.tertiary)
     private let spinner = NSProgressIndicator()
-    private let title = TextLabel("Ayna", font: Fonts.title)
-    private let cameraMenu = NSPopUpButton(frame: .zero, pullsDown: true)
-    private let caption = TextLabel("", font: Fonts.body, color: Palette.secondary)
-    private let actionButton = PlainButton()
-    private let actionLabel = TextLabel("", font: Fonts.bodyEmphasized)
+    private let caption = TextLabel("", font: Fonts.caption, color: Palette.secondary, alignment: .center)
+    private let actionButton = PillButton("", action: {})
+    private static let pillHeight: CGFloat = 24
+    private let cameraPill = RoundedView(radius: MirrorPanelView.pillHeight / 2, fill: NSColor(white: 0, alpha: 0.55))
+    private let cameraIcon = SymbolView("video.fill", size: 9, weight: .medium)
+    private let cameraMenu = MenuField(frame: .zero, pullsDown: false)
+    private let privacyPill = RoundedView(radius: MirrorPanelView.pillHeight / 2, fill: NSColor(white: 0, alpha: 0.55))
+    private let privacy = TextLabel("Görüntü kaydedilmez", font: Fonts.caption2)
     private lazy var observer = Observer(track: { [mirror] in
         _ = mirror.state; _ = mirror.cameras; _ = mirror.selectedCameraID
     }, apply: { [weak self] in self?.update() })
@@ -321,23 +322,29 @@ final class MirrorPanelView: FlippedView, IslandPanel {
     init(mirror: CameraMirror) {
         self.mirror = mirror
         super.init(frame: .zero)
-        circle.stroke = (Palette.separator, 0.5)
-        circle.layer?.masksToBounds = true
-        circle.setAccessibilityElement(true)
-        circle.setAccessibilityRole(.group)
-        circle.setAccessibilityLabel("Kamera önizlemesi")
+        screen.stroke = (Palette.rim, 0.5)
+        screen.layer?.masksToBounds = true
+        screen.setAccessibilityElement(true)
+        screen.setAccessibilityRole(.group)
+        screen.setAccessibilityLabel("Kamera önizlemesi")
         preview.wantsLayer = true
         spinner.style = .spinning
         spinner.controlSize = .small
-        [preview, stateIcon, spinner].forEach(circle.addSubview)
         caption.maximumLines = 0
-        cameraMenu.isBordered = false
-        (cameraMenu.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        cameraMenu.font = Fonts.caption2
+        cameraMenu.alignsTitleRight = false
         cameraMenu.toolTip = "Kamera seç"
         cameraMenu.setAccessibilityLabel("Kamera seç")
-        actionLabel.setAccessibilityElement(false)
-        actionButton.addSubview(actionLabel)
-        [circle, title, cameraMenu, caption, actionButton].forEach(addSubview)
+        cameraMenu.target = self
+        cameraMenu.action = #selector(pickCamera(_:))
+        for pill in [cameraPill, privacyPill] { pill.isCapsule = true; pill.stroke = (Palette.rim, 0.5) }
+        cameraPill.addSubview(cameraIcon)
+        cameraPill.addSubview(cameraMenu)
+        privacyPill.addSubview(privacy)
+        privacyPill.toolTip = "Sekmeden çıkınca kamera kapanır"
+        actionButton.applyGlass(height: Self.pillHeight)
+        [preview, stateIcon, spinner].forEach(screen.addSubview)
+        [screen, caption, actionButton, cameraPill, privacyPill].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -354,69 +361,79 @@ final class MirrorPanelView: FlippedView, IslandPanel {
         mirror.panelDidDisappear()
     }
 
+    @objc private func pickCamera(_ sender: NSPopUpButton) {
+        guard let id = sender.selectedItem?.representedObject as? String,
+              let camera = mirror.cameras.first(where: { $0.id == id }) else { return }
+        mirror.select(camera)
+    }
+
     private func update() {
         let state = mirror.state
         preview.isHidden = state != .running
         if state == .running, preview.previewLayer.session !== mirror.session { preview.previewLayer.session = mirror.session }
-        stateIcon.isHidden = !(state == .denied || state == .unavailable)
+        let failed = state == .denied || state == .unavailable
+        stateIcon.isHidden = !failed
         stateIcon.set(state == .denied ? "video.slash.fill" : "web.camera", animated: false)
         spinner.isHidden = !(state == .idle || state == .starting)
         if spinner.isHidden { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
         let text: String = switch state {
-        case .running: "Toplantıdan önce saç ve kadraj kontrolü. Görüntü kaydedilmez; sekmeden çıkınca kamera kapanır."
+        case .running: ""
         case .denied: "Kamera izni verilmedi. Sistem Ayarları › Gizlilik ve Güvenlik › Kamera."
         case .unavailable: "Kamera başlatılamadı. Kapak kapalı olabilir ya da kamera az önce başka bir uygulamadaydı."
         case .idle, .starting: "Kamera başlatılıyor…"
         }
         caption.set(text)
-        actionButton.isHidden = !(state == .denied || state == .unavailable)
+        caption.isHidden = state == .running
+        actionButton.isHidden = !failed
         if state == .denied {
-            actionLabel.set("Kamera iznini aç")
+            actionButton.set(title: "Kamera iznini aç")
             actionButton.action = { NSWorkspace.shared.open(PermissionsCenter.Pane.camera.url) }
         } else if state == .unavailable {
-            actionLabel.set("Yeniden dene")
+            actionButton.set(title: "Yeniden dene")
             actionButton.action = { [mirror] in mirror.start() }
         }
-        actionButton.setAccessibilityLabel(actionLabel.stringValue)
-        let menu = NSMenu()
-        let head = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        head.image = NSImage(systemSymbolName: "web.camera", accessibilityDescription: "Kamera seç")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
-        menu.addItem(head)
+        actionButton.setAccessibilityLabel(state == .denied ? "Kamera iznini aç" : "Yeniden dene")
+        cameraMenu.removeAllItems()
         for camera in mirror.cameras {
-            let item = StatusMenuItem(title: camera.name, keyEquivalent: "") { [mirror] in mirror.select(camera) }
-            item.state = camera.id == mirror.selectedCameraID ? .on : .off
-            menu.addItem(item)
+            cameraMenu.addItem(withTitle: camera.name)
+            cameraMenu.lastItem?.representedObject = camera.id
         }
-        cameraMenu.menu = menu
-        cameraMenu.contentTintColor = Palette.primary
+        if let index = mirror.cameras.firstIndex(where: { $0.id == mirror.selectedCameraID }) { cameraMenu.selectItem(at: index) }
+        cameraPill.isHidden = mirror.cameras.isEmpty || state == .denied
+        privacyPill.isHidden = state != .running
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        let m = IslandLayoutEngine.Mirror.self
-        let captionWidth = m.captionWidth
-        let total = m.previewSize + m.spacing + captionWidth
-        let x0 = (bounds.width - total) / 2
-        circle.frame = CGRect(x: x0, y: (bounds.height - m.previewSize) / 2, width: m.previewSize, height: m.previewSize)
-        preview.frame = circle.bounds
+        screen.frame = bounds
+        preview.frame = screen.bounds
         preview.previewLayer.frame = preview.bounds
-        stateIcon.frame = stateIcon.drawingFrame(centeredIn: CGRect(x: 0, y: 0, width: m.previewSize, height: m.previewSize))
-        let sp = spinner.fittingSize
-        spinner.frame = CGRect(x: (m.previewSize - sp.width) / 2, y: (m.previewSize - sp.height) / 2, width: sp.width, height: sp.height)
-        let tx = x0 + m.previewSize + m.spacing
-        let th = title.lineHeight
-        let ch = caption.height(forWidth: captionWidth)
-        let ah = actionButton.isHidden ? 0 : actionLabel.lineHeight + 8
-        let colH = th + 8 + ch + ah
-        var y = (bounds.height - colH) / 2
-        title.frame = CGRect(x: tx, y: y, width: title.naturalWidth, height: th)
-        cameraMenu.frame = CGRect(x: tx + captionWidth - 20, y: y + (th - 16) / 2, width: 20, height: 16)
-        y += th + 8
-        caption.frame = CGRect(x: tx, y: y, width: captionWidth, height: ch)
-        y += ch + 8
-        actionButton.frame = CGRect(x: tx, y: y, width: actionLabel.naturalWidth, height: actionLabel.lineHeight)
-        actionLabel.frame = actionButton.bounds
+        let pill = Self.pillHeight, inset: CGFloat = 7, y = bounds.height - inset - pill
+        let pw = privacyPill.isHidden ? 0 : pixelCeil(privacy.exactWidth) + 20
+        privacyPill.frame = CGRect(x: bounds.width - inset - pw, y: y, width: pw, height: pill)
+        privacy.frame = CGRect(x: 10, y: (pill - privacy.lineHeight) / 2, width: max(pw - 20, 0), height: privacy.lineHeight)
+        let iw = cameraIcon.layoutSize.width
+        let room = bounds.width - 2 * inset - (pw > 0 ? pw + 8 : 0)
+        let cw = max(min(10 + iw + 6 + cameraMenu.preferredWidth + 9, room), 0)
+        cameraPill.frame = CGRect(x: inset, y: y, width: cw, height: pill)
+        cameraIcon.frame = cameraIcon.drawingFrame(centeredIn: CGRect(x: 10, y: 0, width: iw, height: pill))
+        cameraMenu.frame = CGRect(x: 10 + iw + 6, y: 0, width: max(cw - 25 - iw, 0), height: pill)
+        // Simge/bekleme, açıklama ve düğme birlikte ortalanır.
+        let captionWidth = min(bounds.width - 40, 280)
+        let ch = caption.isHidden ? 0 : caption.height(forWidth: captionWidth)
+        let sp = spinner.fittingSize, icon = stateIcon.layoutSize
+        let markH = spinner.isHidden ? icon.height : sp.height
+        let ah = actionButton.isHidden ? 0 : pill + 8
+        // Düğmeli durumda alttaki kamera seçimine yer kalır.
+        let area = bounds.height - (actionButton.isHidden || cameraPill.isHidden ? 0 : pill + inset)
+        var cy = max((area - markH - 7 - ch - ah) / 2, 4)
+        stateIcon.frame = stateIcon.drawingFrame(layoutOrigin: CGPoint(x: (bounds.width - icon.width) / 2, y: cy))
+        spinner.frame = CGRect(x: (bounds.width - sp.width) / 2, y: cy, width: sp.width, height: sp.height)
+        cy += markH + 7
+        caption.frame = CGRect(x: (bounds.width - captionWidth) / 2, y: cy, width: captionWidth, height: ch)
+        cy += ch + 8
+        let aw = actionButton.preferredWidth + 8
+        actionButton.frame = pixelRect(CGRect(x: (bounds.width - aw) / 2, y: cy, width: aw, height: pill))
     }
 }

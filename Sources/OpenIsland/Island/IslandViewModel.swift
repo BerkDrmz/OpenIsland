@@ -19,7 +19,6 @@ final class IslandViewModel {
     private(set) var hud: HUDPayload?
     private(set) var notice: IslandNotice?
     private(set) var isPinned = false
-    @ObservationIgnored private(set) var isHoverCollapse = false
     private(set) var isRelaxing = false
     /// Pil tasarrufu etkin (Düşük Güç Modu / ısınma): müzik nabzı sakin formda sabit kalır.
     var energySaving = false
@@ -115,13 +114,6 @@ final class IslandViewModel {
         }
 
         let newPresentation = next.presentation
-        if newPresentation != presentation {
-            if case .timerFired(.collapseGrace, _) = event {
-                isHoverCollapse = presentation.isExpanded && !newPresentation.isExpanded
-            } else {
-                isHoverCollapse = false
-            }
-        }
         let newLayout = IslandLayoutEngine.layout(for: newPresentation, metrics: metrics)
         let style: MotionStyle = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : motionStyle
         let layoutChanged = newLayout != layout

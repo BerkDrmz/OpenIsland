@@ -1,23 +1,23 @@
 import AppKit
 import IslandCore
 
-/// Sistem sekmesi (SwiftUI `SystemPanel`): sıcaklıklar · kullanım · ekran ve klavye ışığı · depolama. Sekme görünürken
-/// ölçer (`panelDidAppear`), gizlenince durur. Değerler yalnız değişen etiketi yeniden çizer.
+/// Sistem sekmesi: işlemci, ekran kartı ve bellek halkaları, dikey ekran ve klavye ışığı kaydırıcıları, altta depolama.
+/// Sekme görünürken ölçer (`panelDidAppear`), gizlenince durur. Halka değişimi Core Animation yayıdır; değerler yalnız
+/// değişen etiketi yeniden çizer.
 @MainActor
 final class SystemPanelView: FlippedView, IslandPanel {
-    /// SwiftUI `SystemPanel`: sıcaklık, donanım ve ekran sütunları sırayla (`PanelAXOrder.first/second/third`), sonra depolama.
+    /// VoiceOver sırası: göstergeler, kaydırıcılar, depolama.
     func axNavigationRank(of view: NSView) -> Int? {
-        if view.isDescendant(of: temperature) { return 3 }
-        if view.isDescendant(of: usage) { return 2 }
-        if view.isDescendant(of: controls) { return 1 }
-        return 0
+        if [cpu, gpu, memory].contains(where: { view.isDescendant(of: $0) }) { return 2 }
+        return view.isDescendant(of: storage) ? 0 : 1
     }
     private let system: SystemMonitor
-    private let temperature: TemperatureColumnView
-    private let usage: UsageColumnView
-    private let controls: ControlsColumnView
-    private let storage: StorageSectionView
-    private let separators = [SeparatorView(), SeparatorView(), SeparatorView()]
+    private let cpu = GaugeTile(title: "CPU", tint: Glass.blue)
+    private let gpu = GaugeTile(title: "GPU", tint: Glass.green)
+    private let memory = GaugeTile(title: "Bellek", tint: NSColor(srgbRed: 1, green: 0.7, blue: 0.25, alpha: 1))
+    private let brightness: LightSliderView
+    private let keyboard: LightSliderView
+    private let storage: StorageTile
     private lazy var observer = Observer(track: { [system] in
         _ = system.temperatures; _ = system.uptime; _ = system.cpu; _ = system.gpu; _ = system.memory
         _ = system.pressure; _ = system.brightness; _ = system.keyboardBacklight; _ = system.storage
@@ -25,13 +25,16 @@ final class SystemPanelView: FlippedView, IslandPanel {
 
     init(system: SystemMonitor) {
         self.system = system
-        temperature = TemperatureColumnView()
-        usage = UsageColumnView()
-        controls = ControlsColumnView(system: system)
-        storage = StorageSectionView(system: system)
+        brightness = LightSliderView(title: "Parlaklık", symbol: "sun.max.fill", system: system) { system.setBrightness($0) }
+        keyboard = LightSliderView(title: "Klavye ışığı", symbol: "light.max", system: system) { system.setKeyboardBacklight($0) }
+        storage = StorageTile(system: system)
         super.init(frame: .zero)
-        [temperature, usage, controls, storage].forEach(addSubview)
-        separators.forEach(addSubview)
+        for (tile, name) in [(cpu, "CPU"), (gpu, "GPU")] {
+            let help = "Kullanım ve \(name) için eşleşen sensörlerin son okumadaki en yüksek sıcaklığı. Ortalama değildir. Yaklaşık 2 saniyede yenilenir; güç tasarrufunda 4 saniye. Sensör gruplaması macOS tarafından belgelenmemiştir."
+            tile.toolTip = help
+            tile.setAccessibilityHelp(help)
+        }
+        [cpu, gpu, memory, brightness, keyboard, storage].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -51,192 +54,49 @@ final class SystemPanelView: FlippedView, IslandPanel {
     }
 
     private func update() {
-        temperature.update(system)
-        usage.update(system)
-        controls.update(system)
+        cpu.set(fraction: system.cpu, detail: Self.temperature(system.temperatures?.cpu))
+        gpu.set(fraction: system.gpu, detail: Self.temperature(system.temperatures?.gpu))
+        if let m = system.memory {
+            // Basınç yalnız renkle değil, yazıyla da bildirilir.
+            let warning: (tint: NSColor, text: String)? = switch system.pressure {
+            case .normal: nil
+            case .warning: (NSColor(srgbRed: 1, green: 0.45, blue: 0.2, alpha: 1), "Bellek basıncı yüksek")
+            case .critical: (Glass.red, "Bellek basıncı kritik")
+            }
+            let used = "\(Self.gigabytes.string(fromByteCount: Int64(m.usedBytes))) / \(Self.bytes(m.totalBytes))"
+            // ByteCountFormatter sıfırı "Sıfır KB" yazıyor.
+            let swap = m.swapUsedBytes == 0 ? "Takas yok" : "Takas \(Self.short(m.swapUsedBytes))"
+            memory.set(fraction: m.usedFraction, detail: used, second: warning?.text ?? "Sıkıştırılmış \(Self.short(m.compressedBytes)) · \(swap)", tint: warning?.tint)
+            let help = "Mac'in toplam RAM kullanımıdır; OpenIsland'in kendi kullanımı değildir. Bellek basıncı: \(warning == nil ? "Normal" : system.pressure == .critical ? "Kritik" : "Yüksek"). Sıkıştırılmış \(Self.bytes(m.compressedBytes)), \(m.swapUsedBytes == 0 ? "takas yok" : "takas \(Self.bytes(m.swapUsedBytes))")."
+            if memory.toolTip != help { memory.toolTip = help; memory.setAccessibilityHelp(help) }
+        } else {
+            memory.set(fraction: nil, detail: "")
+            memory.toolTip = nil
+            memory.setAccessibilityHelp(nil)
+        }
+        brightness.set(value: system.brightness, enabled: system.canAdjustBrightness)
+        keyboard.set(value: system.keyboardBacklight, enabled: system.canAdjustKeyboard)
         storage.update(system)
     }
 
     override func layout() {
         super.layout()
-        let widths = IslandLayoutEngine.System.columnWidths
-        let h = IslandLayoutEngine.System.columnHeight
-        let gap = IslandLayoutEngine.columnGap
+        let gap = Glass.gap, storageHeight: CGFloat = 54, h = max(bounds.height - gap - storageHeight, 0)
+        let sliderWidth: CGFloat = 46
+        let gaugeWidth = max((bounds.width - 2 * sliderWidth - 4 * gap) / 3, 0)
         var x: CGFloat = 0
-        temperature.frame = CGRect(x: x, y: 0, width: widths[0], height: h)
-        x += widths[0] + gap
-        separators[0].frame = pixelRect(CGRect(x: x, y: 0, width: 0.5, height: h))
-        x += 0.5 + gap
-        usage.frame = CGRect(x: x, y: 0, width: widths[1], height: h)
-        x += widths[1] + gap
-        separators[1].frame = pixelRect(CGRect(x: x, y: 0, width: 0.5, height: h))
-        x += 0.5 + gap
-        controls.frame = CGRect(x: x, y: 0, width: widths[2], height: h)
-        let sectionGap = IslandLayoutEngine.System.sectionGap
-        separators[2].frame = pixelRect(CGRect(x: 0, y: h + sectionGap, width: bounds.width, height: 0.5))
-        storage.frame = CGRect(x: 0, y: h + 2 * sectionGap + 0.5, width: bounds.width, height: IslandLayoutEngine.System.storageHeight)
-    }
-
-    /// SwiftUI `.frame(height: 12)`: 13 pt'lik metin satırı 12 pt'lik kutuda dikeyde ortalanır (üstten −0,5 pt).
-    static func sectionLabelFrame(_ label: TextLabel, width: CGFloat) -> CGRect {
-        CGRect(x: 0, y: (12 - label.lineHeight) / 2, width: width, height: label.lineHeight)
-    }
-
-    static func sectionLabel(_ text: String) -> TextLabel {
-        TextLabel(text, font: Fonts.sectionLabel, color: Palette.tertiary)
-    }
-}
-
-// MARK: - Sıcaklık
-
-private final class TemperatureColumnView: FlippedView {
-    private let header = SystemPanelView.sectionLabel("SICAKLIK")
-    private let cpu = TemperatureTile(title: "CPU")
-    private let gpu = TemperatureTile(title: "GPU")
-    private let clock = SymbolView("clock", size: 9, color: Palette.secondary)
-    private let uptime = TextLabel("", font: Fonts.caption2, color: Palette.secondary)
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        uptime.minimumScaleFactor = 0.8
-        [header, cpu, gpu, clock, uptime].forEach(addSubview)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    func update(_ system: SystemMonitor) {
-        cpu.set(system.temperatures?.cpu)
-        gpu.set(system.temperatures?.gpu)
-        uptime.set("Çalışma süresi \(Self.uptimeText(system.uptime))")
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        header.frame = SystemPanelView.sectionLabelFrame(header, width: bounds.width)
-        let tileH = cpu.preferredHeight
-        let tileW = (bounds.width - 8) / 2
-        cpu.frame = CGRect(x: 0, y: 12 + 6, width: tileW, height: tileH)
-        gpu.frame = CGRect(x: tileW + 8, y: 12 + 6, width: tileW, height: tileH)
-        let lh = uptime.lineHeight
-        let s = clock.layoutSize
-        let y = bounds.height - lh
-        clock.frame = clock.drawingFrame(layoutOrigin: CGPoint(x: 0, y: y + (lh - s.height) / 2))
-        uptime.frame = CGRect(x: s.width + 4, y: y, width: bounds.width - s.width - 4, height: lh)
-    }
-
-    static func uptimeText(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds)
-        let days = total / 86_400, hours = total % 86_400 / 3_600, minutes = total % 3_600 / 60
-        if days > 0 { return "\(days)g \(hours)s" }
-        return hours > 0 ? "\(hours)s \(minutes)dk" : "\(minutes)dk"
-    }
-}
-
-private final class TemperatureTile: RoundedView {
-    private let title: TextLabel
-    private let value = TextLabel("—", font: Fonts.numericLarge)
-    private let name: String
-
-    init(title text: String) {
-        name = text
-        title = TextLabel(text, font: Fonts.caption2, color: Palette.secondary)
-        super.init(radius: 8, fill: Palette.fill)
-        [title, value].forEach(addSubview)
-        title.setAccessibilityElement(false)
-        value.setAccessibilityElement(false)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.unknown)
-        setAccessibilityLabel("\(text) sensör grubu, son okumadaki en yüksek sıcaklık")
-        let help = "\(text) için eşleşen sensörlerin son okumadaki en yüksek değeri. Ortalama değildir. Yaklaşık 2 saniyede yenilenir; güç tasarrufunda 4 saniye. Sensör gruplaması macOS tarafından belgelenmemiştir."
-        toolTip = help
-        setAccessibilityHelp(help)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    var preferredHeight: CGFloat { title.lineHeight + 1 + value.lineHeight + 6 }
-
-    func set(_ celsius: Double?) {
-        value.set(celsius.map { "\(Int($0.rounded()))°" } ?? "—")
-        setAccessibilityValue(celsius.map { "\(Int($0.rounded())) derece" } ?? "okunamıyor")
-    }
-
-    override func layout() {
-        super.layout()
-        title.frame = CGRect(x: 8, y: 3, width: bounds.width - 16, height: title.lineHeight)
-        value.frame = CGRect(x: 8, y: 3 + title.lineHeight + 1, width: bounds.width - 16, height: value.lineHeight)
-    }
-}
-
-// MARK: - Kullanım
-
-private final class UsageColumnView: FlippedView {
-    private let header = SystemPanelView.sectionLabel("DONANIM")
-    private let cpu = UsageRow(title: "CPU")
-    private let gpu = UsageRow(title: "GPU")
-    private let memory = UsageRow(title: "Bellek")
-    private let detail = TextLabel("", font: Fonts.caption2, color: Palette.tertiary)
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        detail.minimumScaleFactor = 0.8
-        [header, cpu, gpu, memory, detail].forEach(addSubview)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    func update(_ system: SystemMonitor) {
-        cpu.set(fraction: system.cpu, text: system.cpu.map(Self.percent) ?? "—")
-        gpu.set(fraction: system.gpu, text: system.gpu.map(Self.percent) ?? "—")
-        if let m = system.memory {
-            let tint: NSColor? = switch system.pressure {
-            case .normal: nil
-            case .warning: .systemYellow
-            case .critical: .systemRed
-            }
-            let pressure = switch system.pressure { case .normal: "Normal"; case .warning: "Yüksek"; case .critical: "Kritik" }
-            memory.set(fraction: m.usedFraction, text: "\(Self.gigabytes.string(fromByteCount: Int64(m.usedBytes))) / \(Self.bytes(m.totalBytes))", tint: tint)
-            memory.toolTip = "Mac'in toplam RAM kullanımıdır; OpenIsland'in kendi kullanımı değildir. Bellek basıncı: \(pressure)."
-            memory.setAccessibilityHelp("Mac'in toplam RAM kullanımı. Bellek basıncı: \(pressure).")
-            // ByteCountFormatter sıfırı "Sıfır KB" yazıyor.
-            let swap = m.swapUsedBytes == 0 ? "Takas yok" : "Takas \(Self.bytes(m.swapUsedBytes))"
-            let text = "Sıkıştırılmış \(Self.bytes(m.compressedBytes)) · \(swap)"
-            if detail.stringValue != text || detail.isHidden {
-                detail.set(text)
-                detail.isHidden = false
-                needsLayout = true // genişlik metne bağlı
-            }
-        } else {
-            memory.set(fraction: nil, text: "—")
-            memory.toolTip = nil
-            memory.setAccessibilityHelp(nil)
-            detail.isHidden = true
+        for tile in [cpu, gpu, memory] {
+            tile.frame = pixelRect(CGRect(x: x, y: 0, width: gaugeWidth, height: h))
+            x += gaugeWidth + gap
         }
-    }
-
-    override func layout() {
-        super.layout()
-        header.frame = SystemPanelView.sectionLabelFrame(header, width: bounds.width)
-        var y: CGFloat = 12 + 6
-        for row in [cpu, gpu, memory] {
-            row.frame = CGRect(x: 0, y: y, width: bounds.width, height: 18)
-            y += 18 + 6
+        for slider in [brightness, keyboard] {
+            slider.frame = pixelRect(CGRect(x: x, y: 0, width: sliderWidth, height: h))
+            x += sliderWidth + gap
         }
-        // SwiftUI VStack(spacing: 6) { başlık 12, 3 × satır 18, ayrıntı, Spacer }: kalan yükseklik ayrıntı ile Spacer
-        // arasında paylaşılır; ayrıntıya düşen pay satır yüksekliğinden azsa metin en küçük oranda (0,8) çizilir.
-        let remaining = bounds.height - (12 + 3 * 18) - 5 * 6
-        let full = TextMetrics.lineHeight(for: Fonts.caption2)
-        let shrinks = remaining / 2 < full
-        detail.font = shrinks ? NSFont.systemFont(ofSize: 10 * 0.8, weight: .medium) : Fonts.caption2
-        let w = min(detail.naturalWidth, bounds.width)
-        detail.frame = CGRect(x: 0, y: y, width: w, height: detail.lineHeight)
+        storage.frame = CGRect(x: 0, y: h + gap, width: bounds.width, height: storageHeight)
     }
 
-    private static func percent(_ value: Double) -> String { "%\(Int((value * 100).rounded()))" }
+    private static func temperature(_ celsius: Double?) -> String { celsius.map { "\(Int($0.rounded()))° sıcaklık" } ?? "sıcaklık okunamıyor" }
 
     /// Aynı biçimlendirici yeniden kullanılır (SwiftUI sürümü her değerde yenisini kuruyordu; çıktı aynı).
     private static let formatter: ByteCountFormatter = {
@@ -246,10 +106,7 @@ private final class UsageColumnView: FlippedView {
         f.includesUnit = true
         return f
     }()
-
-    static func bytes(_ value: UInt64) -> String { formatter.string(fromByteCount: Int64(value)) }
-    /// Bellek satırında birim bir kez yazılır ("12.38 / 16 GB"): 66 pt'lik değer alanına "12.38 GB / 16 GB" sığmıyor,
-    /// sondan kesiliyordu.
+    /// Birim bir kez yazılır ("12.38 / 16 GB"): iki birim karoya sığmaz.
     private static let gigabytes: ByteCountFormatter = {
         let f = ByteCountFormatter()
         f.countStyle = .memory
@@ -257,22 +114,35 @@ private final class UsageColumnView: FlippedView {
         f.includesUnit = false
         return f
     }()
+
+    private static func bytes(_ value: UInt64) -> String { formatter.string(fromByteCount: Int64(value)) }
+    private static let decimal: NumberFormatter = {
+        let f = NumberFormatter()
+        f.maximumFractionDigits = 1
+        return f
+    }()
+    /// GB cinsinden tek ondalık, birimsiz.
+    private static func short(_ value: UInt64) -> String { decimal.string(from: NSNumber(value: Double(value) / 1_073_741_824)) ?? "" }
 }
 
-private final class UsageRow: FlippedView {
-    private let title: TextLabel
-    private let bar = LevelBarView()
-    private let value = TextLabel("", font: Fonts.numericSmall, alignment: .right)
-    private let name: String
+// MARK: - Göstergeler
 
-    init(title text: String) {
-        name = text
-        title = TextLabel(text, font: Fonts.caption, color: Palette.secondary)
-        super.init(frame: .zero)
-        value.minimumScaleFactor = 0.7
-        bar.trackColor = Palette.track
-        [title, bar, value].forEach(addSubview)
-        [title, value].forEach { $0.setAccessibilityElement(false) }
+/// Halkalı gösterge karosu: halkanın içinde yüzde, altında ad ve en çok iki ayrıntı satırı.
+private final class GaugeTile: GlassTile {
+    private let ring = TimeProgressLayerView(style: .ring(lineWidth: 5))
+    private let value = TextLabel("—", font: Fonts.rounded(13, .bold), alignment: .center)
+    private let title: TextLabel
+    private let detail = TextLabel("", font: Fonts.caption2, color: Palette.secondary, alignment: .center)
+    private let second = TextLabel("", font: Fonts.caption2, color: Palette.secondary, alignment: .center)
+    private let tint: NSColor
+
+    init(title text: String, tint: NSColor) {
+        self.tint = tint
+        title = TextLabel(text, font: NSFont.systemFont(ofSize: 12, weight: .semibold), alignment: .center)
+        super.init()
+        for label in [detail, second] { label.minimumScaleFactor = 0.85 }
+        for label in [value, title, detail, second] { label.setAccessibilityElement(false) }
+        [ring, value, title, detail, second].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.unknown)
         setAccessibilityLabel("\(text) kullanımı")
@@ -281,78 +151,61 @@ private final class UsageRow: FlippedView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    func set(fraction: Double?, text: String, tint: NSColor? = nil) {
-        bar.tint = tint ?? .white
-        bar.setLevel(fraction ?? 0, animated: window != nil)
-        value.set(text)
-        setAccessibilityValue(text)
-    }
-
-    /// SwiftUI satırın AX çerçevesini içeriğin birleşimi olarak bildirir (18 pt'lik kutu değil, 14 pt'lik metin satırı).
-    override func accessibilityFrame() -> NSRect {
-        guard let window else { return super.accessibilityFrame() }
-        let h = max(title.lineHeight, value.lineHeight)
-        return window.convertToScreen(convert(CGRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h), to: nil))
+    func set(fraction: Double?, detail text: String, second secondText: String = "", tint custom: NSColor? = nil) {
+        // Halka yalnız tam yüzde değişince canlanır; ölçüm gürültüsü yeni animasyon kurmaz.
+        let shown = ((fraction ?? 0) * 100).rounded() / 100
+        ring.configure(timing: .init(progress: shown, reference: .distantPast, rate: 0, isRunning: false), tint: custom ?? tint, track: Glass.track)
+        value.set(fraction.map(Glass.percent) ?? "—")
+        detail.set(text)
+        second.set(secondText)
+        setAccessibilityValue([fraction.map(Glass.percent) ?? "okunamıyor", text, secondText].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     override func layout() {
         super.layout()
-        let lh = title.lineHeight
-        title.frame = CGRect(x: 0, y: (bounds.height - lh) / 2, width: 38, height: lh)
-        value.frame = CGRect(x: bounds.width - 66, y: (bounds.height - value.lineHeight) / 2, width: 66, height: value.lineHeight)
-        bar.frame = pixelRect(CGRect(x: 38 + 6, y: (bounds.height - 4) / 2, width: bounds.width - 38 - 66 - 12, height: 4))
+        let size: CGFloat = 50, w = bounds.width
+        // Halkalar üç karoda aynı hizadadır; ikinci ayrıntı satırı olmayan karoda altı boş kalır.
+        let lines = title.lineHeight + 2 * detail.lineHeight - 1
+        let top = max((bounds.height - size - 3 - lines) / 2, 5)
+        ring.frame = pixelRect(CGRect(x: (w - size) / 2, y: top, width: size, height: size))
+        value.frame = CGRect(x: ring.frame.minX, y: ring.frame.midY - value.lineHeight / 2, width: size, height: value.lineHeight)
+        var y = top + size + 3
+        title.frame = CGRect(x: 6, y: y, width: max(w - 12, 0), height: title.lineHeight)
+        y += title.lineHeight
+        detail.frame = CGRect(x: 6, y: y, width: max(w - 12, 0), height: detail.lineHeight)
+        second.frame = CGRect(x: 6, y: y + detail.lineHeight - 1, width: max(w - 12, 0), height: second.lineHeight)
     }
 }
 
-// MARK: - Ekran
+// MARK: - Ekran ve klavye ışığı
 
-private final class ControlsColumnView: FlippedView {
-    private let header = SystemPanelView.sectionLabel("EKRAN")
-    private let brightness: SliderRow
-    private let keyboard: SliderRow
-
-    init(system: SystemMonitor) {
-        brightness = SliderRow(title: "Parlaklık", symbol: "sun.max.fill", system: system) { system.setBrightness($0) }
-        keyboard = SliderRow(title: "Klavye ışığı", symbol: "light.max", system: system) { system.setKeyboardBacklight($0) }
-        super.init(frame: .zero)
-        [header, brightness, keyboard].forEach(addSubview)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    func update(_ system: SystemMonitor) {
-        brightness.set(value: system.brightness, enabled: system.canAdjustBrightness)
-        keyboard.set(value: system.keyboardBacklight, enabled: system.canAdjustKeyboard)
-    }
-
-    override func layout() {
-        super.layout()
-        header.frame = SystemPanelView.sectionLabelFrame(header, width: bounds.width)
-        brightness.frame = CGRect(x: 0, y: 18, width: bounds.width, height: 22)
-        keyboard.frame = CGRect(x: 0, y: 18 + 22 + 6, width: bounds.width, height: 22)
-    }
-}
-
-private final class SliderRow: FlippedView {
+/// Dikey ışık kaydırıcısı; ayarlanamıyorsa yerinde soluk simge ve "Yok" yazan karo durur.
+private final class LightSliderView: FlippedView {
+    private let slider: LevelSlider
+    private let unavailable = GlassTile()
     private let icon: SymbolView
-    private let slider = AlignedSlider(frame: .zero)
-    private let unavailable: TextLabel
-    private let title: String
+    private let text = TextLabel("Yok", font: Fonts.caption2, color: Palette.secondary, alignment: .center)
     private let set: (Float) -> Void
     private weak var system: SystemMonitor?
 
     init(title: String, symbol: String, system: SystemMonitor, set: @escaping (Float) -> Void) {
-        self.title = title
         self.set = set
         self.system = system
-        icon = SymbolView(symbol, size: 11, weight: .semibold, color: Palette.secondary)
-        unavailable = TextLabel("\(title): kullanılamıyor", font: Fonts.caption2, color: Palette.tertiary)
+        slider = LevelSlider(axis: .vertical, symbol: symbol, symbolSize: 14, showsValue: false)
+        icon = SymbolView(symbol, size: 14, weight: .semibold, color: Palette.tertiary)
         super.init(frame: .zero)
+        slider.cornerRadius = Glass.radius
         slider.target = self
         slider.action = #selector(changed(_:))
         slider.setAccessibilityLabel(title)
-        [icon, slider, unavailable].forEach(addSubview)
+        slider.toolTip = title
+        text.setAccessibilityElement(false)
+        unavailable.toolTip = "\(title): kullanılamıyor"
+        unavailable.setAccessibilityElement(true)
+        unavailable.setAccessibilityRole(.staticText)
+        unavailable.setAccessibilityValue("\(title): kullanılamıyor")
+        [icon, text].forEach(unavailable.addSubview)
+        [slider, unavailable].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -362,85 +215,79 @@ private final class SliderRow: FlippedView {
         let available = value != nil && enabled
         slider.isHidden = !available
         unavailable.isHidden = available
-        if let value, available, !isTracking {
-            slider.doubleValue = Double(value)
-            slider.setAccessibilityValueDescription("%\(Int((value * 100).rounded()))")
-        }
+        if let value, available, !isTracking { slider.doubleValue = Double(value) }
     }
 
     private var isTracking = false
 
-    @objc private func changed(_ sender: AlignedSlider) {
+    @objc private func changed(_ sender: LevelSlider) {
         // Sürükleme dışındaki her değişiklik (bırakma, klavye, VoiceOver) tek adımdır: ölçüm hemen yeniden devralır.
         // Önceden yalnız fare bırakma izlemeyi bitiriyordu; klavyeyle değişiklikten sonra kaydırıcı güncellenmiyordu.
         let type = NSApp.currentEvent?.type
         let dragging = type == .leftMouseDown || type == .leftMouseDragged
         if !isTracking { isTracking = true; system?.setAdjusting(true) }
         set(Float(sender.doubleValue))
-        slider.setAccessibilityValueDescription("%\(Int((sender.doubleValue * 100).rounded()))")
         if !dragging { isTracking = false; system?.setAdjusting(false) }
     }
 
     override func layout() {
         super.layout()
-        icon.frame = icon.drawingFrame(centeredIn: CGRect(x: 0, y: 0, width: 14, height: bounds.height))
-        let x: CGFloat = 14 + 8
-        slider.setAlignmentFrame(CGRect(x: x, y: (bounds.height - 16) / 2, width: bounds.width - x, height: 16))
-        unavailable.frame = CGRect(x: x, y: (bounds.height - unavailable.lineHeight) / 2, width: bounds.width - x, height: unavailable.lineHeight)
+        slider.setAlignmentFrame(bounds)
+        unavailable.frame = bounds
+        icon.frame = icon.drawingFrame(centeredIn: CGRect(x: 0, y: bounds.height - 31, width: bounds.width, height: 30))
+        text.frame = CGRect(x: 0, y: (bounds.height - 30 - text.lineHeight) / 2, width: bounds.width, height: text.lineHeight)
     }
 }
 
 // MARK: - Depolama
 
-private final class StorageSectionView: FlippedView {
+private final class StorageTile: GlassTile {
+    private static let buttonSize: CGFloat = 22
     private let system: SystemMonitor
-    private let header = SystemPanelView.sectionLabel("DEPOLAMA")
-    private let picker = AlignedPopUpButton(frame: .zero, pullsDown: false)
-    private var diskLabel = IconLabelView("", symbol: "internaldrive")
-    private let refresh: PlainButton
-    private let settings: PlainButton
-    private let cleanup = PlainButton { StorageCleanupWindow.shared.show() }
+    private let badge = SymbolBadge("internaldrive.fill", size: 11, radius: 6, fill: NSColor(srgbRed: 0.36, green: 0.36, blue: 0.385, alpha: 1))
+    private let name = TextLabel("", font: NSFont.systemFont(ofSize: 12, weight: .semibold))
+    /// Birden çok disk varsa ad bir menüdür.
+    private let picker = MenuField(frame: .zero, pullsDown: false)
+    private let usage = TextLabel("", font: Fonts.rounded(10, .medium), color: Palette.secondary)
+    private let clock = SymbolView("clock", size: 9, color: Palette.secondary)
+    private let uptime = TextLabel("", font: Fonts.caption2, color: Palette.secondary)
+    private let cleanup = PillButton("Temizle", symbol: "sparkles") { StorageCleanupWindow.shared.show() }
+    private let refresh: PillButton
+    private let settings: PillButton
     private let bar = LevelBarView()
-    private let usage = TextLabel("", font: Fonts.numericSmall)
-    private let free = TextLabel("", font: Fonts.numericSmall, color: Palette.secondary)
+    private let barGroup = FlippedView()
     private let loading = TextLabel("Depolama bilgisi okunuyor veya disk kullanılamıyor.", font: Fonts.caption2, color: Palette.secondary)
-    private let usageGroup = ContentFramedView()
     private var selectedID = "/"
     private var volumes: [StorageVolume] = []
 
     init(system: SystemMonitor) {
         self.system = system
-        refresh = PlainButton { system.refreshStorage() }
-        settings = PlainButton {
+        refresh = PillButton(nil, symbol: "arrow.clockwise") { system.refreshStorage() }
+        settings = PillButton(nil, symbol: "arrow.up.right") {
             if let url = URL(string: "x-apple.systempreferences:com.apple.Storage-Settings.extension") { NSWorkspace.shared.open(url) }
         }
-        super.init(frame: .zero)
-        // SwiftUI: `.buttonStyle(.plain)` içindeki menü seçici kenarlıksız ve okuysuz çizilir (çalışma anında okundu).
-        picker.controlSize = .mini
-        picker.font = NSFont.systemFont(ofSize: 9)
-        picker.isBordered = false
-        (picker.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        super.init()
+        picker.font = name.font
+        picker.alignsTitleRight = false
         picker.target = self
         picker.action = #selector(pick(_:))
         picker.toolTip = "Dahili veya harici disk seç"
         picker.setAccessibilityLabel("Disk")
         picker.setAccessibilityHelp("Dahili veya harici disk seç")
-        for (button, symbol, label) in [(refresh, "arrow.clockwise", "Depolama bilgisini yenile"),
-                                        (settings, "arrow.up.forward.square", "macOS Depolama ayarlarını aç"),
-                                        (cleanup, "sparkles", "Depolama temizliğini aç")] {
-            let icon = SymbolView(symbol, size: 11, color: Palette.primary)
-            button.addSubview(icon)
+        for (button, label) in [(refresh, "Depolama bilgisini yenile"), (settings, "macOS Depolama ayarlarını aç"), (cleanup, "Depolama temizliğini aç")] {
+            button.applyGlass(height: Self.buttonSize)
             button.toolTip = label
             button.setAccessibilityLabel(label)
             button.setAccessibilityHelp(label)
         }
-        bar.trackColor = Palette.track
-        [bar, usage, free].forEach(usageGroup.addSubview)
-        [usage, free].forEach { $0.setAccessibilityElement(false) }
-        usageGroup.setAccessibilityElement(true)
-        usageGroup.setAccessibilityRole(.unknown)
-        usageGroup.contentHeight = TextMetrics.lineHeight(for: Fonts.numericSmall)
-        [header, picker, diskLabel, refresh, settings, cleanup, usageGroup, loading].forEach(addSubview)
+        bar.trackColor = Glass.track
+        bar.tint = NSColor(white: 0.95, alpha: 1)
+        barGroup.addSubview(bar)
+        usage.setAccessibilityElement(false)
+        usage.minimumScaleFactor = 0.82
+        barGroup.setAccessibilityElement(true)
+        barGroup.setAccessibilityRole(.unknown)
+        [badge, name, picker, usage, clock, uptime, cleanup, refresh, settings, barGroup, loading].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -449,32 +296,36 @@ private final class StorageSectionView: FlippedView {
     private var selected: StorageVolume? { volumes.first { $0.id == selectedID } ?? volumes.first }
 
     func update(_ system: SystemMonitor) {
+        let text = "\(Self.uptimeText(system.uptime)) açık"
+        if uptime.stringValue != text {
+            uptime.set(text)
+            uptime.toolTip = "Mac'in çalışma süresi"
+            uptime.setAccessibilityLabel("Çalışma süresi")
+            needsLayout = true
+        }
         if system.storage != volumes {
             volumes = system.storage
             if !volumes.contains(where: { $0.id == selectedID }) { selectedID = volumes.first?.id ?? "/" }
             picker.removeAllItems()
             for v in volumes { picker.addItem(withTitle: v.name); picker.lastItem?.representedObject = v.id }
+            showVolume()
         }
-        let volume = selected
-        let multiple = volumes.count > 1
+    }
+
+    private func showVolume() {
+        let volume = selected, multiple = volumes.count > 1
         picker.isHidden = volume == nil || !multiple
-        diskLabel.isHidden = volume == nil || multiple
-        usageGroup.isHidden = volume == nil
+        name.isHidden = volume == nil || multiple
+        for view in [badge, usage, barGroup] as [NSView] { view.isHidden = volume == nil }
         loading.isHidden = volume != nil
         if let volume {
             if let index = volumes.firstIndex(where: { $0.id == volume.id }) { picker.selectItem(at: index) }
-            let symbol = volume.isInternal ? "internaldrive" : "externaldrive"
-            if diskLabel.text.stringValue != volume.name || diskLabel.symbolName != symbol {
-                let label = IconLabelView(volume.name, symbol: symbol)
-                label.isHidden = diskLabel.isHidden
-                replaceSubview(diskLabel, with: label)
-                diskLabel = label
-            }
+            badge.icon.set(volume.isInternal ? "internaldrive.fill" : "externaldrive.fill", animated: false)
+            name.set(volume.name)
             bar.setLevel(volume.usedFraction, animated: false)
-            usage.set("\(Self.bytes(volume.used)) / \(Self.bytes(volume.total))")
-            free.set("\(Self.bytes(volume.available)) boş")
-            usageGroup.setAccessibilityLabel("\(volume.name) depolama alanı")
-            usageGroup.setAccessibilityValue("\(Self.bytes(volume.used)) kullanılıyor, \(Self.bytes(volume.available)) boş, \(Self.bytes(volume.total)) toplam")
+            usage.set("\(Self.pair(volume.used, volume.total)) · \(Self.bytes(volume.available)) boş")
+            barGroup.setAccessibilityLabel("\(volume.name) depolama alanı")
+            barGroup.setAccessibilityValue("\(Self.bytes(volume.used)) kullanılıyor, \(Self.bytes(volume.available)) boş, \(Self.bytes(volume.total)) toplam")
         }
         needsLayout = true
     }
@@ -482,53 +333,50 @@ private final class StorageSectionView: FlippedView {
     @objc private func pick(_ sender: NSPopUpButton) {
         guard let id = sender.selectedItem?.representedObject as? String else { return }
         selectedID = id
-        update(system)
+        showVolume()
     }
 
     override func layout() {
         super.layout()
-        let rowH: CGFloat = 18
-        let hw = pixelCeil(header.exactWidth)
-        header.frame = CGRect(x: 0, y: (rowH - header.lineHeight) / 2, width: hw, height: header.lineHeight)
-        var x = hw + 8
-        if !picker.isHidden {
-            // Esnek genişlik: `.frame(maxWidth: 145)` önerisini alır.
-            let h = picker.intrinsicContentSize.height
-            picker.setAlignmentFrame(CGRect(x: x, y: (rowH - h) / 2, width: 145, height: h))
-        } else {
-            let s = diskLabel.fittingSize
-            diskLabel.frame = CGRect(x: x, y: (rowH - s.height) / 2, width: s.width, height: s.height)
+        let side: CGFloat = 9, size = Self.buttonSize, row = CGRect(x: 0, y: 7, width: bounds.width, height: size)
+        var right = bounds.width - side
+        for button in [settings, refresh] {
+            button.frame = CGRect(x: right - size, y: row.minY, width: size, height: size)
+            right -= size + 6
         }
-        // Sağ hizalı depolama işlemleri.
-        var right = bounds.width
-        for button in [settings, refresh, cleanup] {
-            guard let icon = button.subviews.first as? SymbolView else { continue }
-            let s = icon.layoutSize
-            right -= s.width
-            icon.place(asLabelOf: button, layoutOrigin: CGPoint(x: right, y: (rowH - s.height) / 2))
-            right -= 8
-        }
-        _ = x
-        x = 0
-        let y2 = rowH + 6
-        usageGroup.frame = CGRect(x: 0, y: y2, width: bounds.width, height: rowH)
-        let fw = pixelCeil(free.exactWidth), uw = pixelCeil(usage.exactWidth)
-        free.frame = CGRect(x: bounds.width - fw, y: (rowH - free.lineHeight) / 2, width: fw, height: free.lineHeight)
-        usage.frame = CGRect(x: bounds.width - fw - 10 - uw, y: (rowH - usage.lineHeight) / 2, width: uw, height: usage.lineHeight)
-        bar.frame = pixelRect(CGRect(x: 0, y: (rowH - 4) / 2, width: max(bounds.width - fw - uw - 20, 0), height: 4))
-        loading.frame = CGRect(x: 0, y: y2 + (rowH - loading.lineHeight) / 2, width: bounds.width, height: loading.lineHeight)
+        let cw = cleanup.preferredWidth + 4
+        cleanup.frame = CGRect(x: right - cw, y: row.minY, width: cw, height: size)
+        right -= cw + 10
+        let uw = pixelCeil(uptime.exactWidth)
+        uptime.frame = CGRect(x: right - uw, y: row.midY - uptime.lineHeight / 2, width: uw, height: uptime.lineHeight)
+        let s = clock.layoutSize
+        clock.frame = clock.drawingFrame(layoutOrigin: CGPoint(x: uptime.frame.minX - 4 - s.width, y: row.midY - s.height / 2))
+        right = uptime.frame.minX - 4 - s.width - 10
+        badge.frame = CGRect(x: side, y: row.minY, width: size, height: size)
+        let x = side + size + 8
+        let nameWidth = max(min(picker.isHidden ? name.naturalWidth : picker.preferredWidth, 130, right - x), 0)
+        name.frame = CGRect(x: x, y: row.midY - name.lineHeight / 2, width: nameWidth, height: name.lineHeight)
+        picker.setAlignmentFrame(CGRect(x: x, y: row.midY - MenuField.height / 2, width: nameWidth, height: MenuField.height))
+        let ux = x + nameWidth + 8
+        usage.frame = CGRect(x: ux, y: row.midY - usage.lineHeight / 2, width: max(min(usage.naturalWidth, right - ux), 0), height: usage.lineHeight)
+        barGroup.frame = pixelRect(CGRect(x: side, y: row.maxY + 7, width: max(bounds.width - 2 * side, 0), height: 9))
+        bar.frame = barGroup.bounds
+        loading.frame = CGRect(x: side, y: (bounds.height - loading.lineHeight) / 2, width: max(right - side, 0), height: loading.lineHeight)
+    }
+
+    private static func uptimeText(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds)
+        let days = total / 86_400, hours = total % 86_400 / 3_600, minutes = total % 3_600 / 60
+        if days > 0 { return "\(days)g \(hours)s" }
+        return hours > 0 ? "\(hours)s \(minutes)dk" : "\(minutes)dk"
+    }
+
+    /// "176.14 / 245.11 GB": iki değerin birimi aynıysa bir kez yazılır.
+    private static func pair(_ used: Int64, _ total: Int64) -> String {
+        let a = bytes(used), b = bytes(total)
+        guard let unit = b.split(whereSeparator: \.isWhitespace).last, a.hasSuffix(unit) else { return "\(a) / \(b)" }
+        return "\(a.dropLast(unit.count).trimmingCharacters(in: .whitespaces)) / \(b)"
     }
 
     private static func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
-}
-
-/// AX çerçevesi SwiftUI gibi içeriğin birleşimi (dikeyde ortalı `contentHeight`), kutunun tamamı değil.
-final class ContentFramedView: FlippedView {
-    var contentHeight: CGFloat = 0
-
-    override func accessibilityFrame() -> NSRect {
-        guard let window, contentHeight > 0 else { return super.accessibilityFrame() }
-        let r = CGRect(x: 0, y: (bounds.height - contentHeight) / 2, width: bounds.width, height: contentHeight)
-        return window.convertToScreen(convert(r, to: nil))
-    }
 }
