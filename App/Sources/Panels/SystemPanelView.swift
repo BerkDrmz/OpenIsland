@@ -336,7 +336,7 @@ private final class ControlsColumnView: FlippedView {
 
 private final class SliderRow: FlippedView {
     private let icon: SymbolView
-    private let slider = AlignedSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let slider = AlignedSlider(frame: .zero)
     private let unavailable: TextLabel
     private let title: String
     private let set: (Float) -> Void
@@ -349,9 +349,6 @@ private final class SliderRow: FlippedView {
         icon = SymbolView(symbol, size: 11, weight: .semibold, color: Palette.secondary)
         unavailable = TextLabel("\(title): kullanılamıyor", font: Fonts.caption2, color: Palette.tertiary)
         super.init(frame: .zero)
-        slider.controlSize = .small
-        slider.trackFillColor = .white
-        slider.isContinuous = true
         slider.target = self
         slider.action = #selector(changed(_:))
         slider.setAccessibilityLabel(title)
@@ -373,7 +370,7 @@ private final class SliderRow: FlippedView {
 
     private var isTracking = false
 
-    @objc private func changed(_ sender: NSSlider) {
+    @objc private func changed(_ sender: AlignedSlider) {
         // Sürükleme dışındaki her değişiklik (bırakma, klavye, VoiceOver) tek adımdır: ölçüm hemen yeniden devralır.
         // Önceden yalnız fare bırakma izlemeyi bitiriyordu; klavyeyle değişiklikten sonra kaydırıcı güncellenmiyordu.
         let type = NSApp.currentEvent?.type
@@ -388,7 +385,6 @@ private final class SliderRow: FlippedView {
         super.layout()
         icon.frame = icon.drawingFrame(centeredIn: CGRect(x: 0, y: 0, width: 14, height: bounds.height))
         let x: CGFloat = 14 + 8
-        // SwiftUI küçük kaydırıcı: hizalama dikdörtgeni 16 pt yüksek, görünüm her yandan 2 pt taşar.
         slider.setAlignmentFrame(CGRect(x: x, y: (bounds.height - 16) / 2, width: bounds.width - x, height: 16))
         unavailable.frame = CGRect(x: x, y: (bounds.height - unavailable.lineHeight) / 2, width: bounds.width - x, height: unavailable.lineHeight)
     }

@@ -246,7 +246,9 @@ kenarlıksız) macOS 27'nin kendi gruplu formundan okundu. Aşağıdaki ölçüm
 
 **Ada:** sekme yuvası, seçim, arama kutusu ve bildirim düğmeleri tam kapsüldür; yarım noktalık açık kenar ve tıklamada
 kısa bir yay (`PressBounce`) vardır. Cam malzemesi bilerek kullanılmadı: siyah zeminde görünmez, arka plan örneklemesi ise
-her karede GPU harcar. Ada odak almadığı için macOS 26+ kaydırıcı dolusunu gri çizer; `AlignedSlider` onu beyaz tutar.
+her karede GPU harcar. macOS 26'dan beri standart kaydırıcı ve
+kenarlıklı açılır menü de içeride SwiftUI ve cam katmanı kurar (adada boşta yaklaşık 8 MB); `AlignedSlider` ve `MenuField`
+aynı biçimi düz katmanla ve kendi çizimiyle verir.
 
 Eşdeğerlik koşumu `OPENISLAND_APPKIT_SETTINGSPARITY=klasör` (`tools/settingspair.sh ETİKET SEKME`): SwiftUI ve AppKit
 pencerelerini sırayla **aynı konumda** açar (form zemini duvar kâğıdından ton alır, konuma bağlıdır), sekmeyi AX ile

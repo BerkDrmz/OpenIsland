@@ -160,7 +160,8 @@ private final class FocusSummaryView: FlippedView {
         let total = week.reduce(0) { $0 + $1.seconds }
         todayValue.set(FocusHistoryRules.text(today.seconds))
         weekValue.set(FocusHistoryRules.text(total))
-        let top = max(week.map(\.seconds).max() ?? 0, 1)
+        // Ölçek en az bir oturumdur (25 dk): birkaç saniyelik kayıt tam boy çubuk olmasın.
+        let top = max(week.map(\.seconds).max() ?? 0, 25 * 60)
         for (index, bar) in bars.enumerated() {
             let seconds = week.indices.contains(index) ? week[index].seconds : 0
             shares[index] = CGFloat(seconds / top)

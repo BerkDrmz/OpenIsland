@@ -64,7 +64,7 @@ import IslandCore
 
         let settings = SettingsWindowFactory.makeWindow(environment: env)
         settings.appearance = NSAppearance(named: .darkAqua)
-        settings.setFrameOrigin(CGPoint(x: 80, y: 80)); settings.orderFrontRegardless()
+        settings.setFrameOrigin(CGPoint(x: 80, y: 80)); NSApp.activate(ignoringOtherApps: true); settings.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .milliseconds(1500))
         snap(settings, out, "settings", crop: false)
         settings.orderOut(nil)
