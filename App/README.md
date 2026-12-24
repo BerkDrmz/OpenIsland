@@ -86,15 +86,15 @@ davranışla** ve daha düşük CPU/GPU/enerjiyle yeniden yazmak. Her adım Swif
 | Sürükle-bırak hedefi (Raf / AirDrop bölgeleri) | AppKit |
 | Dock önizlemeleri | AppKit (`DockPreviewPanelView`; denetleyici ortak, içerik `#if OPENISLAND_APPKIT`). SwiftUI ile yan yana koşum (`OPENISLAND_APPKIT_DOCKPARITY`): bütün öğe sınır kutuları ve AX ağacı/çerçeveleri birebir, kalan piksel farkı 1–2 düzey (ölçeklenen önizlemede tek sütun ≤39); gösterim başına CPU 5,3 → 3,3 ms |
 | Araçlar penceresi (Kaldırıcı, Önbellek temizleyici) | AppKit (`App/Sources/Tools/MaintenanceWindowView.swift`; denetleyici ortak, içerik `#if OPENISLAND_APPKIT`). Ayrıntı: aşağıda "Araçlar penceresi" |
-| Ayarlar penceresi (Genel, Modüller, Sistem Erişimi; ada önizlemesi dahil) | AppKit (`App/Sources/Settings`). Ayrıntı: aşağıda "Ayarlar penceresi" |
+| Ayarlar penceresi (altı sayfa; ada önizlemesi dahil) | AppKit (`App/Sources/Settings`). Ayrıntı: aşağıda "Ayarlar penceresi" |
 
 ## Eşdeğerlik kuralları (SwiftUI'den çalışma anında ölçülmüştür)
 
 Her kural, aynı görünüm SwiftUI'de küçük bir koşum programında çizdirilip görünüm ağacı, yerleşim çerçeveleri,
 AX ağacı ve 2× ekran görüntüsü okunarak çıkarılmıştır (araçlar: `OpenIsland-Evidence/20261021-appkit/tools`).
 
-- **Bağlama sürümü:** Üretim ikilisi LC_BUILD_VERSION'da `sdk 14.0` taşır; AppKit/SwiftUI denetimleri bu yüzden
-  Sonoma görünümüyle çizilir (yuvarlak kaydırıcı düğmesi, klasik açılır menü). AppKit sürümü aynı platform sürümüyle bağlanır.
+- **Bağlama sürümü:** İkili, derlendiği SDK'nın gerçek sürümünü taşır; denetimler macOS 27'de macOS 27 görünümüyle çizilir.
+  1.0'a kadar `sdk 14.0` yazılıyordu ve denetimler Sonoma görünümünde kalıyordu. En düşük macOS yine 14'tür.
 - **Görünüm:** SwiftUI kökü `.environment(\.colorScheme, .dark)`; tuvalde `NSAppearance.darkAqua`.
 - **Metin:** satır yüksekliği punto tablosu (`TextMetrics`, 7–28 pt); metin kutusu genişliği piksele (0,5 pt) yukarı
   yuvarlanır; ortalı/sağa hizalı metin kutusu piksele oturur; tek satır kesme CoreText ile
@@ -239,6 +239,14 @@ değişince yeniden çizilir. Aynı düzeltme paylaşılan `TextLabel.setFrameSi
 sekme geçişinde talimat/seçim değişmedi (+%0,1…2), ama uygulama CPU'su her hızda %2–5 arttı (`runs/*-tlbl*`).
 
 ## Ayarlar penceresi
+
+**1.0 (macOS 27 düzeni):** pencere `NSSplitViewController` + `NSToolbar` üzerine kuruludur: kenar çubuğu pencerenin kenarına
+kadar uzanır, sayfa adı araç çubuğundadır, içerik onun altından kayar. Kart ölçüleri (20 pt boşluk, 12 pt köşe, %3 dolgu,
+kenarlıksız) macOS 27'nin kendi gruplu formundan okundu. Aşağıdaki ölçümler önceki düzene aittir.
+
+**Ada:** sekme yuvası, seçim, arama kutusu ve bildirim düğmeleri tam kapsüldür; yarım noktalık açık kenar ve tıklamada
+kısa bir yay (`PressBounce`) vardır. Cam malzemesi bilerek kullanılmadı: siyah zeminde görünmez, arka plan örneklemesi ise
+her karede GPU harcar. Ada odak almadığı için macOS 26+ kaydırıcı dolusunu gri çizer; `AlignedSlider` onu beyaz tutar.
 
 Eşdeğerlik koşumu `OPENISLAND_APPKIT_SETTINGSPARITY=klasör` (`tools/settingspair.sh ETİKET SEKME`): SwiftUI ve AppKit
 pencerelerini sırayla **aynı konumda** açar (form zemini duvar kâğıdından ton alır, konuma bağlıdır), sekmeyi AX ile

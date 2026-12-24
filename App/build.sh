@@ -10,7 +10,7 @@ INFO="${OPENISLAND_BUILD_INFO_PLIST:-$ROOT/Support/Info.plist}"
 OUT="$ROOT/App/.build"
 APP="$ROOT/App/build/OpenIsland.app"
 mkdir -p "$OUT"
-FLAGS=(-swift-version 6 -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$OUT/cache" -O -D OPENISLAND_APPKIT)
+FLAGS=(-swift-version 6 -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$OUT/cache" -O -whole-module-optimization -D OPENISLAND_APPKIT)
 
 # Ana uygulamanın yerini AppKit sürümleri alan dosyalar.
 EXCLUDE=(
@@ -29,11 +29,12 @@ swiftc "${FLAGS[@]}" -parse-as-library -emit-library -static -emit-module -modul
   Sources/IslandCore/*.swift -o "$OUT/libIslandCore.a" -emit-module-path "$OUT/IslandCore.swiftmodule"
 
 echo "▸ OpenIsland (${#SOURCES[@]} dosya)"
-# Üretim SwiftUI ikilisi (`swift build`) LC_BUILD_VERSION'da "sdk 14.0" taşır; AppKit/SwiftUI denetimleri bu yüzden
-# Sonoma görünümüyle çizilir (yuvarlak kaydırıcı düğmesi vb.). Görsel eşdeğerlik için aynı platform sürümü yazılır.
+# İkili gerçek SDK sürümünü taşır: macOS, denetimleri buna bakarak çizer. Eskiden "14.0" yazıldığı için macOS 27'de bile
+# Sonoma görünümü geliyordu. En düşük macOS yine 14.
+SDK="$(xcrun --show-sdk-version)"
 swiftc "${FLAGS[@]}" -parse-as-library -module-name OpenIslandApp -I "$OUT" -L "$OUT" -lIslandCore \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$INFO" \
-  -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker 14.0 \
+  -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$SDK" \
   "${SOURCES[@]}" -o "$OUT/OpenIsland"
 
 rm -rf "$APP"

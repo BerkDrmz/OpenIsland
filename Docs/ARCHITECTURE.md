@@ -61,8 +61,7 @@ ve uygulama yeniden etkinleştiğinde okunur; açılışta izin sorgusu yapılma
 **Sandbox kapalıdır.** Global olay izleyicisi (⌘C), `/usr/bin/perl`, `/usr/bin/ditto` ve `/usr/bin/shortcuts`
 alt süreçleri, private framework'ler (SkyLight, MediaRemote) ve rastgele uygulamalara Apple Event gönderme sandbox
 içinde mümkün değildir.
-Bu nedenle dağıtım Mac App Store yerine **Developer ID + notarization** (GitHub Releases, Homebrew
-cask, Sparkle ile güncelleme) şeklindedir. Hardened Runtime açıktır; notarization için şarttır.
+Bu nedenle dağıtım Mac App Store yerine **Developer ID + notarization** (GitHub Releases) şeklindedir. Hardened Runtime açıktır; notarization için şarttır.
 
 > Geliştirme ipucu: ad-hoc imzada (`codesign -s -`) her derlemede cdhash değişir ve TCC izinleri
 > sıfırlanır. Sabit bir "Apple Development" sertifikası ile imzalayın; Apple Developer hesabı yoksa
@@ -717,22 +716,15 @@ Bu eski ölçümler belirli deneme koşullarının sonuçlarıdır; tüm cihazla
 | Medya arka uç sağlığı | **Tamam**: `BackendHealth` — sağlıklı / geçici olarak kullanılamıyor (üstel geri çekilme) / desteklenmiyor; uyanmada sıfırlanır |
 | Harici monitör parlaklığı (DDC/CI) | **Değerlendirildi, uygulanmadı.** Private `IOAVService` I²C; monitör, kablo ve dock'a göre sessizce başarısız olabilir, bazı monitörlerde NVRAM yıpranması riski var. Parlaklık tuşları harici ekranda macOS'a bırakılır. Uygulanırsa: ekran başına `ManagedLevelControl`, yazma sonrası okuma doğrulaması, 3 hatada kalıcı devre dışı |
 | macOS 15.4+ web oynatıcılar | `Support/MediaBridge` pakettedir; Apple kısıtlamayı genişletirse AppleScript yedeği kalır |
-| Otomatik güncelleme | **Planlandı**: Sparkle 2 (aşağıda) |
+| Güncelleme denetimi | **Tamam**: günde en çok bir kez, isteğe bağlı (aşağıda). Kendiliğinden kurulum yok |
 | Yerelleştirme | String Catalog (`.xcstrings`); şu an arayüz Türkçe |
 
-### Dağıtım ve güncelleme planı (Sparkle 2)
+### Dağıtım ve güncelleme
 
-Henüz uygulanmadı; paketleme betiği buna hazırdır.
-
-1. **İmza**: `CODESIGN_IDENTITY="Developer ID Application: …" ./Scripts/build-app.sh` → Hardened Runtime +
-   güvenli zaman damgası (betik Developer ID'de `--timestamp` kullanır). Geliştirmede betik anahtar
-   zincirindeki "Apple Development" kimliğini kendiliğinden seçer; böylece yeniden derleme TCC izinlerini sıfırlamaz.
-2. **Notarizasyon**: `ditto -c -k --keepParent` → `xcrun notarytool submit --wait` → `xcrun stapler staple`.
-3. **Sparkle 2**: SwiftPM bağımlılığı; `SPUStandardUpdaterController`. `SUPublicEDKey` Info.plist'te,
-   özel anahtar yalnızca yayın makinesinde (`generate_keys`). Her sürüm `sign_update` ile EdDSA imzalanır;
-   Sparkle imzası doğrulanmayan veya kod imzası uygulamayla eşleşmeyen güncellemeyi kurmaz.
-4. **Boşta maliyet yok**: `SUEnableAutomaticChecks` açık, `SUScheduledCheckInterval` 86400 sn; Sparkle kontrolü
-   kendi zamanlayıcısıyla günde bir kez yapar (ağ isteği yalnızca o an). Ek yoklama eklenmez.
-5. **Başarısız güncelleme**: Sparkle kurulumu atomik yapar (yeni paket doğrulanır, sonra değiştirilir);
-   başarısızlıkta mevcut sürüm çalışmaya devam eder. Appcast'te `sparkle:minimumSystemVersion` 14.0.
-6. **İzinler**: aynı Developer ID ve bundle ID ile TCC izinleri güncellemede korunur.
+1. **Paket**: `./Scripts/release.sh` kural testlerini çalıştırır, AppKit uygulamasını Developer ID + Hardened Runtime + güvenli
+   zaman damgasıyla imzalar, `notarytool` ile Apple'a onaylatır ve onayı pakete ekler. Developer ID sertifikası gerekir.
+2. **Geliştirme**: `App/build.sh` anahtar zincirindeki "Apple Development" kimliğini kendiliğinden seçer; böylece yeniden derleme
+   TCC izinlerini sıfırlamaz.
+3. **Güncelleme denetimi** (`UpdateChecker`, `UpdateRules`): varsayılan kapalı; açıksa açılışta ve uyanmada, günde en çok bir kez
+   GitHub'daki son sürüme bakar. Zamanlayıcı ve yoklama yoktur. Yeni sürümün sayfasını açar; indirmez ve kurmaz.
+4. **CI**: `.github/workflows/test.yml` kural testlerini ve AppKit paketini derler.

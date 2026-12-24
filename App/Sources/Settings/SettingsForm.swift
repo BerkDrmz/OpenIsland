@@ -1,15 +1,13 @@
 import AppKit
 
-/// Ayarlar sayfası (macOS Sistem Ayarları düzeninde): pencere zemini üzerinde sayfa başlığı ve açıklaması, ardından
-/// gruplu kartlar. Bölüm: başlık (13 pt kalın) + 8 pt + kart (10 pt sürekli köşe, dolgu, 0,5 pt kenarlık) + 8 pt +
-/// açıklama (11 pt, ikincil, sola hizalı). Satırlar kartın 14 pt içinde; solda renkli simge kutucuğu, aralarında ayırıcı.
+/// Ayarlar sayfası: pencere zemini üzerinde açıklama ve gruplu kartlar; sayfa adı araç çubuğundadır. Ölçüler macOS 27'nin
+/// kendi gruplu formundan okundu: kart 20 pt içeride, 12 pt sürekli köşeli, kenarlıksız, %3 dolgu; satırlar 10 pt içeride.
+/// Bölüm: başlık (13 pt kalın) + 8 pt + kart + 8 pt + açıklama (11 pt). Solda renkli simge kutucuğu, aralarında ayırıcı.
 @MainActor
 final class SettingsFormView: FlippedView {
-    static let margin: CGFloat = 28
+    static let margin: CGFloat = 20
     let scroll = SettingsScrollView()
     private let document = FlippedView()
-    private let background = SettingsFormBackground()
-    private let titleLabel: TextLabel?
     private let subtitleLabel: TextLabel?
     private(set) var sections: [SettingsSection] = []
     private var generation = 0
@@ -18,11 +16,6 @@ final class SettingsFormView: FlippedView {
     init(title: String? = nil, subtitle: String? = nil, sections: [SettingsSection], onRefresh: (() -> Void)? = nil) {
         self.sections = sections
         self.onRefresh = onRefresh
-        titleLabel = title.map {
-            let label = TextLabel($0, font: .systemFont(ofSize: 22, weight: .bold), color: .labelColor)
-            label.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
-            return label
-        }
         subtitleLabel = subtitle.map {
             let label = TextLabel($0, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
             label.maximumLines = 0
@@ -34,13 +27,12 @@ final class SettingsFormView: FlippedView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = document
-        [titleLabel, subtitleLabel].compactMap { $0 }.forEach(document.addSubview)
+        subtitleLabel.map(document.addSubview)
         for section in sections {
             if let header = section.header { document.addSubview(header) }
             document.addSubview(section.box)
             if let footer = section.footer { document.addSubview(footer) }
         }
-        addSubview(background)
         addSubview(scroll)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -73,25 +65,20 @@ final class SettingsFormView: FlippedView {
 
     override func layout() {
         super.layout()
-        background.frame = bounds
         scroll.frame = bounds
         let width = bounds.width
         let inner = width - 2 * Self.margin
-        var y: CGFloat = 24
-        if let titleLabel {
-            titleLabel.frame = CGRect(x: Self.margin, y: y, width: min(pixelCeil(titleLabel.exactWidth), inner), height: titleLabel.lineHeight)
-            y += titleLabel.lineHeight + 4
-        }
+        let text = Self.margin + SettingsRow.padding
+        var y: CGFloat = 8
         if let subtitleLabel {
-            let height = subtitleLabel.height(forWidth: inner)
-            subtitleLabel.setFrameRedrawing(CGRect(x: Self.margin, y: y, width: inner, height: height))
-            y += height
+            let height = subtitleLabel.height(forWidth: width - 2 * text)
+            subtitleLabel.setFrameRedrawing(CGRect(x: text, y: y, width: width - 2 * text, height: height))
+            y += height + 20
         }
-        if titleLabel != nil || subtitleLabel != nil { y += 20 }
         for section in sections where !section.isHidden {
             y = section.layout(at: y, x: Self.margin, width: inner) + 24
         }
-        let height = max(y - 24 + 28, scroll.contentSize.height)
+        let height = max(y - 24 + Self.margin, scroll.contentSize.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
         document.frame = CGRect(x: 0, y: 0, width: width, height: height)
     }
 }
@@ -102,22 +89,6 @@ final class SettingsScrollView: NSScrollView {
         super.tile()
         contentView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
     }
-}
-
-/// Sayfa zemini: pencere zemini malzemesi (pencere içi karışım, hep etkin).
-@MainActor
-private final class SettingsFormBackground: NSVisualEffectView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        material = .windowBackground
-        blendingMode = .withinWindow
-        state = .active
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 extension NSAppearance {
@@ -163,22 +134,22 @@ final class SettingsSection {
     func layout(at top: CGFloat, x: CGFloat, width: CGFloat) -> CGFloat {
         var y = top
         if let header {
-            header.frame = CGRect(x: x + 4, y: y, width: min(pixelCeil(header.exactWidth), width - 8), height: 16)
+            header.frame = CGRect(x: x + SettingsRow.padding, y: y, width: min(pixelCeil(header.exactWidth), width - 2 * SettingsRow.padding), height: 16)
             y += 16 + 8
         }
         let boxHeight = box.preferredHeight(width: width)
         box.frame = CGRect(x: x, y: y, width: width, height: boxHeight)
         y += boxHeight
         if let footer {
-            let height = footer.height(forWidth: width - 8)
-            footer.setFrameRedrawing(CGRect(x: x + 4, y: y + 8, width: width - 8, height: height))
+            let height = footer.height(forWidth: width - 2 * SettingsRow.padding)
+            footer.setFrameRedrawing(CGRect(x: x + SettingsRow.padding, y: y + 8, width: width - 2 * SettingsRow.padding, height: height))
             y += 8 + height
         }
         return y
     }
 }
 
-/// Kart: dolgu ve kenarlık (10 pt sürekli köşe, 0,5 pt), satırlar arasında ayırıcı (satırın yazı başlangıcından).
+/// Kart: 12 pt sürekli köşeli dolgu (kenarlık yalnız Kontrastı Artır açıkken), satırlar arasında ayırıcı.
 @MainActor
 final class SettingsBoxView: FlippedView {
     let rows: [SettingsRow]
@@ -190,10 +161,10 @@ final class SettingsBoxView: FlippedView {
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        border.cornerRadius = 10
+        border.cornerRadius = 12
         border.cornerCurve = .continuous
         border.borderWidth = 0.5
         border.zPosition = 10
@@ -216,8 +187,9 @@ final class SettingsBoxView: FlippedView {
     nonisolated override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         let dark = effectiveAppearance.isDarkForm
-        layer?.backgroundColor = dark ? CGColor(gray: 1, alpha: 0.055) : CGColor(gray: 1, alpha: 0.92)
-        border.borderColor = dark ? CGColor(gray: 1, alpha: 0.09) : CGColor(gray: 0, alpha: 0.08)
+        layer?.backgroundColor = CGColor(gray: dark ? 1 : 0, alpha: 0.03)
+        border.isHidden = !Palette.increasedContrast
+        border.borderColor = CGColor(gray: dark ? 1 : 0, alpha: 0.5)
         let separator = dark ? CGColor(gray: 1, alpha: 0.07) : CGColor(gray: 0, alpha: 0.07)
         separators.forEach { $0.backgroundColor = separator }
     }
@@ -245,7 +217,7 @@ final class SettingsBoxView: FlippedView {
                 let next = visible[index + 1]
                 separators[index].isHidden = false
                 let x = min(row.separatorInset, next.separatorInset)
-                separators[index].frame = CGRect(x: x, y: y - 1 / scale, width: bounds.width - x, height: 1 / scale)
+                separators[index].frame = CGRect(x: x, y: y - 1 / scale, width: bounds.width - x - SettingsRow.padding, height: 1 / scale)
             }
         }
         for index in max(visible.count - 1, 0)..<separators.count { separators[index].isHidden = true }
@@ -297,12 +269,12 @@ final class SettingsIconTile: NSView {
     }
 }
 
-/// Satır tabanı: içerik kartın 14 pt içinde (`contentWidth` = kart − 28); isteğe bağlı simge kutucuğu ve başlık altı
+/// Satır tabanı: içerik kartın 10 pt içinde (`contentWidth` = kart − 20); isteğe bağlı simge kutucuğu ve başlık altı
 /// açıklaması (11 pt, ikincil, satır sarar).
 @MainActor
 class SettingsRow: FlippedView {
-    static let padding: CGFloat = 14
-    static let minimumHeight: CGFloat = 44
+    static let padding: CGFloat = 10
+    static let minimumHeight: CGFloat = 40
     private(set) var tile: SettingsIconTile?
     private(set) var detail: TextLabel?
 
@@ -363,7 +335,7 @@ class SettingsRow: FlippedView {
         }
         if let tile {
             let y = detail == nil ? (bounds.height - SettingsIconTile.size) / 2 : top + 8 - SettingsIconTile.size / 2
-            tile.frame = CGRect(x: Self.padding, y: pixelRound(max(y, 10)), width: SettingsIconTile.size, height: SettingsIconTile.size)
+            tile.frame = CGRect(x: Self.padding, y: pixelRound(max(y, 8)), width: SettingsIconTile.size, height: SettingsIconTile.size)
         }
         return titleFrame
     }
@@ -383,7 +355,14 @@ final class SettingsToggleRow: SettingsRow {
     private let get: () -> Bool
     private let set: (Bool) -> Void
     private let enabled: (() -> Bool)?
-    private static let switchSize = CGSize(width: 28, height: 16)
+    /// Görünen anahtar; macOS 26'dan beri görünümün içinde yanlardan 9, üstten 4 pt içeridedir (36 × 16, öncesinde 28 × 16).
+    private static let switchInset: CGSize = if #available(macOS 26, *) { CGSize(width: 9, height: 4) } else { .zero }
+    private static let switchSize: CGSize = {
+        let probe = NSSwitch()
+        probe.controlSize = .mini
+        let size = probe.fittingSize
+        return CGSize(width: size.width - 2 * switchInset.width, height: size.height - 2 * switchInset.height)
+    }()
 
     init(_ title: String, symbol: String? = nil, tint: NSColor = .systemGray, detail: String? = nil,
          get: @escaping () -> Bool, set: @escaping (Bool) -> Void, enabled: (() -> Bool)? = nil) {
@@ -427,6 +406,7 @@ final class SettingsToggleRow: SettingsRow {
         let titleFrame = placeText(title, textWidth: textWidth)
         toggle.frame = CGRect(x: right - Self.switchSize.width, y: pixelRound(titleFrame.midY - Self.switchSize.height / 2),
                               width: Self.switchSize.width, height: Self.switchSize.height)
+            .insetBy(dx: -Self.switchInset.width, dy: -Self.switchInset.height)
     }
 }
 
@@ -459,8 +439,10 @@ final class SettingsSegmentedRow: SettingsRow {
 
     @objc private func changed() { set(control.selectedSegment) }
 
-    private func controlWidth(_ width: CGFloat) -> CGFloat {
-        pixelRound(min(max(width * 0.5, CGFloat(control.segmentCount) * 64), width - 140))
+    /// macOS'un kendi formundaki gibi içeriği kadar; satırın başlığına en az 140 pt kalır.
+    private func controlSize(_ width: CGFloat) -> CGSize {
+        let fit = control.alignmentRect(forFrame: CGRect(origin: .zero, size: control.fittingSize)).size
+        return CGSize(width: pixelCeil(min(max(fit.width, CGFloat(control.segmentCount) * 60), width - 140)), height: fit.height)
     }
 
     override func preferredHeight(width: CGFloat) -> CGFloat { Self.minimumHeight }
@@ -472,27 +454,24 @@ final class SettingsSegmentedRow: SettingsRow {
 
     override func layout() {
         super.layout()
-        let width = controlWidth(contentWidth)
+        let size = controlSize(contentWidth)
         let right = bounds.width - Self.padding
-        placeText(title, textWidth: max(right - width - 12 - leading, 40))
-        control.frame = CGRect(x: right - width - 2, y: pixelRound((bounds.height - 24) / 2), width: width + 4, height: 24)
+        placeText(title, textWidth: max(right - size.width - 12 - leading, 40))
+        control.frame = control.frame(forAlignmentRect: CGRect(x: right - size.width, y: pixelRound((bounds.height - size.height) / 2),
+                                                               width: size.width, height: size.height))
     }
 }
 
-/// SwiftUI `Toggle` anahtarı: AX onay kutusu, çerçevesi 26 × 15 (NSSwitch çerçevesinin 1 pt içi; ölçüldü).
+/// SwiftUI `Toggle` anahtarı gibi AX onay kutusu.
 final class SettingsSwitch: NSSwitch {
     override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
-    override func accessibilityFrame() -> NSRect {
-        guard let window else { return super.accessibilityFrame() }
-        return window.convertToScreen(convert(CGRect(x: 1, y: isFlipped ? 0 : 1, width: 26, height: 15), to: nil))
-    }
 }
 
-/// Parçalı seçici: AX çerçevesi denetimin hizalama kutusu (çerçevenin 2 pt yanlardan, 1 pt üst/alttan içi).
+/// Parçalı seçici: AX çerçevesi denetimin hizalama kutusu.
 final class SettingsSegmentedControl: NSSegmentedControl {
     override func accessibilityFrame() -> NSRect {
         guard let window else { return super.accessibilityFrame() }
-        return window.convertToScreen(convert(bounds.insetBy(dx: 2, dy: 1), to: nil))
+        return window.convertToScreen(convert(alignmentRect(forFrame: bounds), to: nil))
     }
 }
 

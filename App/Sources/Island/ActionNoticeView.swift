@@ -98,6 +98,9 @@ private final class NoticeButton: PlainButton {
         label = TextLabel(title, font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), color: isPrimary ? .black : Palette.primary,
                           alignment: .center)
         super.init(action: action)
+        bounces = true
+        background.isCapsule = true
+        if !isPrimary { background.stroke = (Palette.rim, 0.5) }
         label.setAccessibilityElement(false)
         addSubview(background)
         addSubview(label)

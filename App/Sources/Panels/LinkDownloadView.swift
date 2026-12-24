@@ -270,13 +270,15 @@ final class PillButton: PlainButton {
     private let icon: SymbolView?
     private let label: TextLabel?
     private var selected = false
-    var cornerRadius: CGFloat = 6 { didSet { background.layer?.cornerRadius = cornerRadius } }
+    var cornerRadius: CGFloat = 6 { didSet { background.layer?.cornerRadius = cornerRadius; background.isCapsule = cornerRadius > 8 } }
+    var rim: NSColor? { didSet { background.stroke = rim.map { ($0, 0.5) } } }
     var symbolColor: NSColor = Palette.primary { didSet { icon?.contentTintColor = symbolColor } }
 
     init(_ title: String?, symbol: String? = nil, emphasized: Bool = false, action: @escaping () -> Void) {
         icon = symbol.map { SymbolView($0, size: 10, weight: .medium, color: Palette.primary) }
         label = title.map { TextLabel($0, font: emphasized ? Fonts.bodyEmphasized : Fonts.caption, color: Palette.primary) }
         super.init(action: action)
+        bounces = true
         addSubview(background)
         icon.map(background.addSubview)
         label.map(background.addSubview)

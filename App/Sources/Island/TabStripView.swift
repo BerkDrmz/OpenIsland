@@ -14,6 +14,9 @@ final class TabStripView: FlippedView {
     private var lastMotionStyle: MotionStyle?
     /// Seçim kapsülü düğme katmanlarının altında düz bir katmandır; yayı Core Animation'da çalışır.
     private let capsule = CALayer()
+    static let selectionLayerName = "selection"
+    /// Düğmelerin ardındaki tek parça yuva (macOS 27 sekme denetimi gibi): seçili sekmeden bağımsız, durağan katman.
+    private let track = CALayer()
     private lazy var capsuleMotion = NativeCapsuleMotion(layer: capsule)
     /// Görünen dikey konum: çerçeve hedefte, fark katman kaymasında.
     private lazy var top = LayerSpring(0) { [weak self] y in
@@ -27,9 +30,13 @@ final class TabStripView: FlippedView {
         self.environment = environment
         super.init(frame: .zero)
         wantsLayer = true
-        capsule.cornerRadius = IslandLayoutEngine.TabStrip.cornerRadius
-        capsule.cornerCurve = .continuous
-        layer?.insertSublayer(capsule, at: 0)
+        for shape in [track, capsule] {
+            shape.cornerRadius = IslandLayoutEngine.TabStrip.cornerRadius
+            shape.cornerCurve = .circular
+        }
+        capsule.borderWidth = 0.5
+        capsule.name = Self.selectionLayerName
+        ensureCapsuleLayer()
         rebuildButtons()
     }
 
@@ -82,6 +89,15 @@ final class TabStripView: FlippedView {
         if frame != next { frame = next }
         if top.target != y || spec == nil { top.animate(to: y, spec: spec) }
         let frames = IslandLayoutEngine.tabStripFrames(for: visibleTabs, bodyWidth: width, metrics: model.metrics)
+        if let first = frames.first, let last = frames.last {
+            let slot = pixelRect(first.union(last))
+            if track.frame != slot {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                track.frame = slot
+                CATransaction.commit()
+            }
+        }
         for (key, rect) in zip(visibleTabs, frames) {
             guard let button = buttons[key] else { continue }
             button.contentHeight = height
@@ -96,7 +112,10 @@ final class TabStripView: FlippedView {
 
     private func ensureCapsuleLayer() {
         // Düğmeler yeniden kurulduğunda da en altta kalsın.
-        if layer?.sublayers?.first !== capsule { layer?.insertSublayer(capsule, at: 0) }
+        if layer?.sublayers?.first !== track || layer?.sublayers?.dropFirst().first !== capsule {
+            layer?.insertSublayer(capsule, at: 0)
+            layer?.insertSublayer(track, at: 0)
+        }
         if let scale = window?.backingScaleFactor, capsule.contentsScale != scale { capsule.contentsScale = scale }
     }
 
@@ -104,7 +123,11 @@ final class TabStripView: FlippedView {
         // Dinamik renk (Kontrastı Artır) görünümün görünüşüyle çözülür; görünüş değişince AppKit yeniden çağırır.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        effectiveAppearance.performAsCurrentDrawingAppearance { capsule.backgroundColor = Palette.fillHover.cgColor }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            capsule.backgroundColor = Palette.fillHover.cgColor
+            capsule.borderColor = Palette.rim.cgColor
+            track.backgroundColor = Palette.fill.cgColor
+        }
         CATransaction.commit()
     }
 }

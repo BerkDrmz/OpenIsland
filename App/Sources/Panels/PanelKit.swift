@@ -103,6 +103,10 @@ class PlainButton: FlippedView {
         return inkSymbol?.inkScreenFrame() ?? super.accessibilityFrame()
     }
 
+    /// Kapsül düğmelerde basma yayı (düz metin ve satırlarda yoktur).
+    var bounces = false { didSet { if bounces { wantsLayer = true } } }
+    private lazy var press = PressBounce(self)
+
     init(action: (() -> Void)? = nil) {
         self.action = action
         super.init(frame: .zero)
@@ -118,8 +122,9 @@ class PlainButton: FlippedView {
         return frame.contains(point) ? self : nil
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { if bounces { press.set(true) } }
     override func mouseUp(with event: NSEvent) {
+        if bounces { press.set(false) }
         if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -218,4 +223,22 @@ final class FramedPopUpButton: NSPopUpButton {
 final class SeparatorView: RoundedView {
     init() { super.init(radius: 0, fill: Palette.separator) }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// macOS 27'nin etkileşimli camındaki his: basınca denetim hafifçe küçülür, bırakınca yaylanıp yerine oturur. Yay Core
+/// Animation'dadır ve yalnız tıklamada çalışır; cam malzemesi (arka plan örneklemesi) siyah adada görünmeyeceği için yoktur.
+@MainActor
+final class PressBounce {
+    private weak var view: NSView?
+    private lazy var scale = LayerSpring(1) { [weak self] s in
+        guard let view = self?.view, let layer = view.layer else { return [] }
+        return [(layer, "transform", LayerSpring.scale(s, about: CGPoint(x: view.bounds.midX, y: view.bounds.midY), in: layer))]
+    }
+
+    init(_ view: NSView) { self.view = view }
+
+    func set(_ pressed: Bool) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || scale.target != 1 else { return }
+        scale.animate(to: pressed ? 0.93 : 1, spec: pressed ? AppMotion.control : SpringSpec(response: 0.32, damping: 0.5))
+    }
 }

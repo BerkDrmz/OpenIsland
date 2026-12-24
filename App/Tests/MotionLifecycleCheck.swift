@@ -126,7 +126,7 @@ import IslandCore
             headerModel.send(.selectTab(a)); strip.refresh(); strip.layoutStrip(tab: a, y: 0, width: 800, below: 5, spec: nil)
             try? await Task.sleep(for: .milliseconds(800))
             headerModel.send(.selectTab(b)); strip.refresh(); strip.layoutStrip(tab: b, y: 0, width: 800, below: 5, spec: AppMotion.resize(style: headerModel.motionStyle))
-            let capsule = strip.layer?.sublayers?.first
+            let capsule = strip.layer?.sublayers?.first { $0.name == TabStripView.selectionLayerName }
             check(capsule?.animationKeys()?.contains(where: { $0.hasPrefix(NativeCapsuleMotion.keyPrefix) }) == true,
                   "equal-size tab selection teleported instead of animating: \(a) -> \(b)")
         } else { check(false, "no equal-size tab pair available for regression test") }

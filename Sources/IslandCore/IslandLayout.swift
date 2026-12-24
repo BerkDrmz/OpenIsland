@@ -248,7 +248,8 @@ public enum IslandLayoutEngine {
         /// Şeridin gövde kenarından boşluğu.
         public static let sideInset: CGFloat = 6
         public static let maximumPitch: CGFloat = 44
-        public static let cornerRadius: CGFloat = 10
+        /// Tam kapsül: adanın 24–28 pt'lik alt köşesini içeriden izler.
+        public static let cornerRadius: CGFloat = buttonHeight / 2
         public static let order = leadingTabOrder + trailingTabOrder
     }
 

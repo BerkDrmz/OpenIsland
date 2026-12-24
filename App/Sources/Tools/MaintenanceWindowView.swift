@@ -317,7 +317,10 @@ final class MaintenanceButton: NSButton, AlignedControl {
     var alignmentSize: CGSize {
         if let cachedSize, cachedSize.title == title, cachedSize.font == font { return cachedSize.size }
         let i = alignmentRectInsets
-        let size = CGSize(width: pixelCeil(contentWidth), height: fittingSize.height - i.top - i.bottom)
+        let fit = fittingSize
+        // macOS 26'dan beri düğmelerin iç payı geniştir: sistemin kendi ölçüsü kullanılır.
+        let width = if #available(macOS 26, *) { fit.width - i.left - i.right } else { contentWidth }
+        let size = CGSize(width: pixelCeil(width), height: fit.height - i.top - i.bottom)
         cachedSize = (title, font, size)
         return size
     }
@@ -336,6 +339,7 @@ final class MaintenanceButton: NSButton, AlignedControl {
 /// (simge yerinde kalır, ölçüldü).
 private final class MaintenanceButtonCell: NSButtonCell {
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
+        if #available(macOS 26, *) { return super.drawTitle(title, withFrame: frame, in: controlView) }
         // SwiftUI başlığın kökenini piksele yukarı yuvarlar; NSButton ortaladığı kesirli konumda çizer (ölçüldü).
         let shifted = frame.offsetBy(dx: image == nil ? 0 : 3, dy: 0)
         let x = shifted.midX - title.size().width / 2

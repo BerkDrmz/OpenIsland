@@ -64,6 +64,9 @@ final class ClipboardPanelView: FlippedView, IslandPanel, NSTextFieldDelegate {
         pasteSettings.toolTip = "\"Her zaman izin ver\" seçilirse macOS bir daha sormaz"
         pasteSettings.setAccessibilityHelp("\"Her zaman izin ver\" seçilirse macOS bir daha sormaz")
         for pill in [clear, download, addPending, pasteSettings] { pill.cornerRadius = Metrics.searchHeight / 2 }
+        searchBox.isCapsule = true
+        searchBox.stroke = (Palette.rim, 0.5)
+        for pill in [clear, download] { pill.rim = Palette.rim }
         downloadView.isHidden = true
         noResult.isHidden = true
         downloadView.onClose = { [weak self] in self?.setShowsDownload(false) }

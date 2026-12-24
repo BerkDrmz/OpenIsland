@@ -11,6 +11,8 @@ enum Palette {
     /// Renk animasyonunda `clear` yerine (önçarpımlı karışımda SwiftUI ile aynı: siyaha değil beyaza doğru solar).
     static let clearWhite = NSColor(white: 1, alpha: 0)
     static let fillHover = white(0.12, increased: 0.22)
+    /// Camın ışık alan kenarı: kapsüllerde yarım noktalık ince çizgi.
+    static let rim = white(0.14, increased: 0.6)
     static let separator = white(0.12, increased: 0.32)
     static let track = white(0.18, increased: 0.34)
     static let pulse = NSColor(srgbRed: 1.0, green: 0.8, blue: 0.42, alpha: 1)
@@ -539,6 +541,8 @@ class RoundedView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
+    /// Tam kapsüller sistem denetimleri gibi dairesel uçludur; kartlar sürekli köşeli kalır.
+    var isCapsule = false { didSet { layer?.cornerCurve = isCapsule ? .circular : .continuous } }
     var fill: NSColor = .clear { didSet { updateLayer() } }
     var stroke: (color: NSColor, width: CGFloat)? { didSet { updateLayer() } }
 

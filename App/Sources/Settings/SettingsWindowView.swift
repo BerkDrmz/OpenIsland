@@ -2,28 +2,31 @@ import AppKit
 import IslandCore
 import ServiceManagement
 
-/// Ayarlar penceresi (macOS Sistem Ayarları düzeninde): solda uygulama başlığı ve renkli simgeli sayfa listesi, sağda
-/// seçili sayfanın gruplu kartları. Başlık çubuğu saydam, içerik onun altına uzanır.
+/// Ayarlar penceresi (macOS 27 Sistem Ayarları düzeninde): pencerenin kenarına kadar uzanan kenar çubuğu, araç çubuğunda
+/// sayfa başlığı ve araç çubuğunun altından kayan gruplu kartlar. Malzeme, seçim ve kaydırma kenarı AppKit'indir;
+/// eski macOS sürümlerinde aynı düzen o sürümün kendi görünümüyle çizilir.
 @MainActor
 enum SettingsWindowFactory {
     static let contentSize = NSSize(width: 800, height: 620)
 
     static func makeWindow(environment: AppEnvironment) -> NSWindow {
-        let controller = NSViewController()
-        controller.view = SettingsRootView(environment: environment)
+        let controller = SettingsSplitController(environment: environment)
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.title = "OpenIsland Ayarları"
+        let toolbar = NSToolbar(identifier: "OpenIslandSettings")
+        toolbar.delegate = controller
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         window.setContentSize(contentSize)
         return window
     }
 }
 
-/// Kök: kenar çubuğu (uygulama başlığı + kaynak listesi) ve seçili sayfa. Sayfalar ilk seçilişte kurulur.
+/// Kenar çubuğu ve seçili sayfa. Sayfalar ilk seçilişte kurulur; pencere başlığı sayfanın adıdır (`title` ile bağlı).
 @MainActor
-final class SettingsRootView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+final class SettingsSplitController: NSSplitViewController, NSToolbarDelegate {
     struct Page {
         let title: String
         let symbol: String
@@ -32,16 +35,10 @@ final class SettingsRootView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     static let sidebarWidth: CGFloat = 220
-    private static let titlebarHeight: CGFloat = 28
     private let pages: [Page]
     private var built: [Int: NSView] = [:]
     private var current = -1
-    private let sidebar = NSVisualEffectView()
-    private let header = SettingsSidebarHeader()
-    private let scroll = NSScrollView()
-    private let table = SettingsSidebarTable()
     private let container = NSView()
-    private let divider = NSBox()
 
     init(environment: AppEnvironment) {
         pages = [
@@ -52,18 +49,62 @@ final class SettingsRootView: NSView, NSTableViewDataSource, NSTableViewDelegate
             Page(title: "Sistem", symbol: "gearshape.fill", tint: .systemGray) { SettingsContent.system(environment) },
             Page(title: "İzinler", symbol: "hand.raised.fill", tint: .systemBlue) { SettingsContent.permissions(environment) },
         ]
-        super.init(frame: CGRect(origin: .zero, size: SettingsWindowFactory.contentSize))
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        sidebar.material = .sidebar
-        sidebar.blendingMode = .behindWindow
-        sidebar.state = .followsWindowActiveState
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("page"))
-        table.addTableColumn(column)
+        super.init(nibName: nil, bundle: nil)
+        let side = NSViewController()
+        side.view = SettingsSidebarView(pages: pages) { [weak self] in self?.show($0) }
+        let sidebar = NSSplitViewItem(sidebarWithViewController: side)
+        sidebar.minimumThickness = Self.sidebarWidth
+        sidebar.maximumThickness = Self.sidebarWidth
+        sidebar.canCollapse = false
+        addSplitViewItem(sidebar)
+        let detail = NSViewController()
+        detail.view = container
+        addSplitViewItem(NSSplitViewItem(viewController: detail))
+        view.frame = CGRect(origin: .zero, size: SettingsWindowFactory.contentSize)
+        show(0)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
+
+    private func show(_ index: Int) {
+        guard index != current, pages.indices.contains(index) else { return }
+        current = index
+        title = pages[index].title
+        let page = built[index] ?? {
+            let page = pages[index].make()
+            built[index] = page
+            container.addSubview(page)
+            return page
+        }()
+        for (key, other) in built { other.isHidden = key != index }
+        page.frame = container.bounds
+        page.autoresizingMask = [.width, .height]
+    }
+
+    // Başlık, kenar çubuğunun değil sayfanın üstünde durur.
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.sidebarTrackingSeparator] }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.sidebarTrackingSeparator] }
+}
+
+/// Kenar çubuğu: sayfa listesi, en altta uygulama başlığı.
+@MainActor
+private final class SettingsSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    private let pages: [SettingsSplitController.Page]
+    private let onSelect: (Int) -> Void
+    private let header = SettingsSidebarHeader()
+    private let scroll = NSScrollView()
+    private let table = SettingsSidebarTable()
+
+    init(pages: [SettingsSplitController.Page], onSelect: @escaping (Int) -> Void) {
+        self.pages = pages
+        self.onSelect = onSelect
+        super.init(frame: .zero)
+        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("page")))
         table.headerView = nil
         table.style = .sourceList
-        table.rowHeight = 34
-        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.rowHeight = 32
+        table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.focusRingType = .none
         table.dataSource = self
@@ -72,19 +113,13 @@ final class SettingsRootView: NSView, NSTableViewDataSource, NSTableViewDelegate
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
-        scroll.automaticallyAdjustsContentInsets = false
-        divider.boxType = .separator
-        [header, scroll].forEach(sidebar.addSubview)
-        [sidebar, divider, container].forEach(addSubview)
+        [scroll, header].forEach(addSubview)
         table.reloadData()
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        show(0)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
-
-    override var isFlipped: Bool { true }
 
     func numberOfRows(in tableView: NSTableView) -> Int { pages.count }
 
@@ -94,34 +129,20 @@ final class SettingsRootView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if table.selectedRow >= 0 { show(table.selectedRow) }
+        table.enumerateAvailableRowViews { view, row in
+            (view.view(atColumn: 0) as? SettingsSidebarCell)?.setSelected(row == table.selectedRow)
+        }
+        if table.selectedRow >= 0 { onSelect(table.selectedRow) }
     }
 
-    private func show(_ index: Int) {
-        guard index != current, pages.indices.contains(index) else { return }
-        current = index
-        let view = built[index] ?? {
-            let view = pages[index].make()
-            built[index] = view
-            container.addSubview(view)
-            return view
-        }()
-        for (key, other) in built { other.isHidden = key != index }
-        view.frame = container.bounds
-        view.autoresizingMask = [.width, .height]
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        (rowView.view(atColumn: 0) as? SettingsSidebarCell)?.setSelected(row == tableView.selectedRow)
     }
 
     override func layout() {
         super.layout()
-        let width = Self.sidebarWidth
-        sidebar.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
-        divider.frame = CGRect(x: width, y: 0, width: 1, height: bounds.height)
-        // Kenar çubuğu (çevrilmemiş): sayfa listesi başlık çubuğunun altından, uygulama başlığı en altta.
-        header.frame = CGRect(x: 0, y: 14, width: width, height: 52)
-        let listTop = bounds.height - Self.titlebarHeight - 10
-        scroll.frame = CGRect(x: 10, y: header.frame.maxY + 12, width: width - 20, height: listTop - header.frame.maxY - 12)
-        container.frame = CGRect(x: width + 1, y: Self.titlebarHeight, width: bounds.width - width - 1, height: bounds.height - Self.titlebarHeight)
-        built[current]?.frame = container.bounds
+        header.frame = CGRect(x: 0, y: 12, width: bounds.width, height: 52)
+        scroll.frame = CGRect(x: 0, y: header.frame.maxY, width: bounds.width, height: bounds.height - header.frame.maxY)
     }
 }
 
@@ -178,6 +199,9 @@ private final class SettingsSidebarCell: NSTableCellView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
+
+    /// macOS 27: seçili sayfa yarı kalın yazılır.
+    func setSelected(_ selected: Bool) { label.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular) }
 
     override func layout() {
         super.layout()

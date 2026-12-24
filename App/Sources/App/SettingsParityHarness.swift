@@ -85,13 +85,16 @@ enum SettingsParityHarness {
     /// İşlemci süresi (A/B/B/A, `klasör/bench.txt`): içeriği kur-yerleştir-çiz; sekme geçişi; tercih değişince
     /// güncelleme (Genel sekmesi açıkken bir anahtar). Ölçülen sırada yalnız bir görünüm bağlı.
     private static func bench(_ count: Int, environment: AppEnvironment, sui: NSWindow, ak: NSWindow, dir: String) {
+        var controllers: [NSViewController] = []
         func make(_ name: String) -> NSView {
             if name == "sui" {
                 let hosting = NSHostingView(rootView: SettingsView(environment: environment))
                 hosting.frame = CGRect(x: 0, y: 0, width: 560, height: 600)
                 return hosting
             }
-            return SettingsRootView(environment: environment)
+            let controller = SettingsSplitController(environment: environment)
+            controllers.append(controller)
+            return controller.view
         }
         func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
         func tabView(_ view: NSView) -> NSTabView? { (view as? NSTabView) ?? view.subviews.lazy.compactMap(tabView).first }

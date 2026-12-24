@@ -500,7 +500,7 @@ private final class CountingSymbolDescriptionImage: NSImage {
                         let expected=NSAccessibility.screenRect(fromView:strip,rect:button.frame)
                         check(button.accessibilityFrame().size==expected.size,"AX endpoint size \(button.tab)")
                     }
-                    if let button=buttons.first(where:{$0.tab==tab}),let capsule=strip.layer?.sublayers?.first {
+                    if let button=buttons.first(where:{$0.tab==tab}),let capsule=strip.layer?.sublayers?.first(where:{$0.name==TabStripView.selectionLayerName}) {
                         check(abs(capsule.position.x-capsule.bounds.width/2-button.frame.minX)<0.01,"capsule endpoint \(tab)")
                     }
                 }

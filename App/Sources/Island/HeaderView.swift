@@ -148,8 +148,10 @@ final class TabButtonView: FlippedView {
         if icon.frame != frame { icon.frame = frame }
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    private lazy var press = PressBounce(self)
+    override func mouseDown(with event: NSEvent) { press.set(true) }
     override func mouseUp(with event: NSEvent) {
+        press.set(false)
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

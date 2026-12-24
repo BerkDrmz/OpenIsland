@@ -19,4 +19,4 @@ done < <(find Sources/OpenIsland App/Sources -name '*.swift' | sort)
 # attribute is removed so the test executable supplies its own entry point.
 sed '/^@main$/d' App/Sources/App/AppMain.swift > "$OUT/AppMainWithoutEntry.swift"
 FILES+=("$OUT/AppMainWithoutEntry.swift")
-swiftc "${FLAGS[@]}" -parse-as-library -module-name MotionUIContract -I "$OUT" -L "$OUT" -lIslandCore -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$OUT/TestInfo.plist" -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker 14.0 "${FILES[@]}" "App/Tests/$ENTRY" -o "$OUT/ui-contract"
+swiftc "${FLAGS[@]}" -parse-as-library -module-name MotionUIContract -I "$OUT" -L "$OUT" -lIslandCore -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$OUT/TestInfo.plist" -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$(xcrun --show-sdk-version)" "${FILES[@]}" "App/Tests/$ENTRY" -o "$OUT/ui-contract"

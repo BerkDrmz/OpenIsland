@@ -266,7 +266,38 @@ final class AlignedPopUpButton: NSPopUpButton, AlignedControl {
     override func accessibilityFrame() -> NSRect { alignmentScreenFrame() ?? super.accessibilityFrame() }
 }
 
+/// Ada odağı almayan bir paneldir ve macOS 26'dan beri böyle pencerelerde kaydırıcının dolusu gri çizilir; değer okunmaz.
+/// Dolu kısım bu yüzden denetimin altındaki beyaz bir katmanla gösterilir (yalnız değer veya boyut değişince güncellenir).
 final class AlignedSlider: NSSlider, AlignedControl {
+    private var fill: CALayer?
+
+    override var doubleValue: Double { didSet { updateFill() } }
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        updateFill()
+        return super.sendAction(action, to: target)
+    }
+    override func layout() { super.layout(); updateFill() }
+
+    private func updateFill() {
+        guard #available(macOS 26, *), bounds.width > 0 else { return }
+        if !wantsLayer { wantsLayer = true }
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let bar = fill ?? {
+            let bar = CALayer()
+            bar.backgroundColor = CGColor(gray: 1, alpha: 0.85)
+            bar.cornerRadius = 2
+            fill = bar
+            return bar
+        }()
+        if layer.sublayers?.first !== bar { layer.insertSublayer(bar, at: 0) }
+        let knob: CGFloat = 18, share = (doubleValue - minValue) / max(maxValue - minValue, .ulpOfOne)
+        bar.opacity = isEnabled ? 1 : 0.4
+        bar.frame = CGRect(x: 0, y: bounds.midY - 2, width: knob / 2 + (bounds.width - knob) * min(max(share, 0), 1), height: 4)
+        CATransaction.commit()
+    }
+
     override func accessibilityFrame() -> NSRect { alignmentScreenFrame() ?? super.accessibilityFrame() }
 }
 
@@ -313,7 +344,9 @@ private final class DeviceControlView: FlippedView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    var preferredHeight: CGFloat { slider == nil ? 16 : 16 + 4 + 16 }
+    /// Menü satırı denetimin kendi boyundadır (macOS 27'de 20 pt, öncesinde 16).
+    private var rowHeight: CGFloat { max(16, picker.intrinsicContentSize.height - picker.alignmentRectInsets.top - picker.alignmentRectInsets.bottom) }
+    var preferredHeight: CGFloat { rowHeight + (slider == nil ? 0 : 4 + 16) }
 
     func update(id: AudioObjectID, level: Float?) {
         let devices = mixer.devices.filter { input ? $0.input : $0.output }
@@ -350,11 +383,12 @@ private final class DeviceControlView: FlippedView {
         super.layout()
         let w = bounds.width
         let ls = label.fittingSize
-        label.frame = CGRect(x: 0, y: (16 - ls.height) / 2, width: min(ls.width, 94), height: ls.height)
-        picker.setAlignmentFrame(CGRect(x: 94 + 8, y: 0, width: w - 94 - 8, height: 16))
+        let row = rowHeight
+        label.frame = CGRect(x: 0, y: (row - ls.height) / 2, width: min(ls.width, 94), height: ls.height)
+        picker.setAlignmentFrame(CGRect(x: 94 + 8, y: 0, width: w - 94 - 8, height: row))
         if let slider, let value {
-            value.frame = CGRect(x: w - 38, y: 20 + (16 - value.lineHeight) / 2, width: 38, height: value.lineHeight)
-            slider.setAlignmentFrame(CGRect(x: 0, y: 20, width: w - 38 - 8, height: 16))
+            value.frame = CGRect(x: w - 38, y: row + 4 + (16 - value.lineHeight) / 2, width: 38, height: value.lineHeight)
+            slider.setAlignmentFrame(CGRect(x: 0, y: row + 4, width: w - 38 - 8, height: 16))
         }
     }
 }
