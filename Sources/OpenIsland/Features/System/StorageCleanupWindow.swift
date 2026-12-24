@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class StorageCleanupWindow {
+final class StorageCleanupWindow: NSObject, NSWindowDelegate {
     static let shared = StorageCleanupWindow()
     private var window: NSWindow?
     private let model = StorageCleanupModel()
 
     func show() {
-        if let window, window.isVisible {
+        if let window {
             window.makeKeyAndOrderFront(nil)
         } else {
             let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 530, height: 520),
@@ -17,12 +17,20 @@ final class StorageCleanupWindow {
             panel.minSize = NSSize(width: 480, height: 420)
             panel.contentViewController = NSHostingController(rootView: StorageCleanupView(model: model))
             panel.isReleasedWhenClosed = false
+            panel.delegate = self
             panel.center()
             panel.makeKeyAndOrderFront(nil)
             window = panel
-            model.scan()
+            model.open()
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Pencere ve tarama sonucu kapanınca bırakılır; on binlerce dosyanın listesi uygulama açık kaldıkça bellekte durmaz.
+    func windowWillClose(_ notification: Notification) {
+        window?.contentViewController = nil
+        window = nil
+        model.close()
     }
 }
 
@@ -33,6 +41,8 @@ private final class StorageCleanupModel {
     var status: String?
     var busy = false
     var runningApps: Set<String> = []
+    @ObservationIgnored private var isOpen = false
+    @ObservationIgnored private var scanTask: Task<StorageCleanup.Report, Never>?
 
     var cleanableCaches: [StorageCleanup.Cache] {
         report?.caches.filter { cache in
@@ -40,15 +50,45 @@ private final class StorageCleanupModel {
         } ?? []
     }
 
-    func scan() {
-        guard !busy else { return }
-        busy = true
+    func open() {
+        isOpen = true
+        scan()
+    }
+
+    /// Süren tarama durur. Onaylanmış temizlik veya arşivleme yarıda kesilmez; yalnız sonucu tutulmaz.
+    func close() {
+        isOpen = false
+        report = nil
         status = nil
+        runningApps = []
+        guard let scanTask else { return }
+        scanTask.cancel()
+        self.scanTask = nil
+        busy = false
+    }
+
+    func scan() { scan(status: nil) }
+
+    private func scan(status message: String?) {
+        guard !busy, isOpen else { return }
+        busy = true
+        status = message
+        let task = Task.detached(priority: .utility) { StorageCleanup.scan() }
+        scanTask = task
         Task {
-            report = await Task.detached(priority: .utility) { StorageCleanup.scan() }.value
+            let result = await task.value
+            guard scanTask == task else { return } // pencere kapandı; belki yeniden açılıp yeni tarama başladı
+            scanTask = nil
+            report = result
             runningApps = Self.runningBundleIDs()
             busy = false
         }
+    }
+
+    /// Dosyaları değiştiren iş bitti: pencere açıksa liste yenilenir.
+    private func finished(_ message: String) {
+        busy = false
+        scan(status: message)
     }
 
     func clean() {
@@ -57,16 +97,12 @@ private final class StorageCleanupModel {
         busy = true
         status = nil
         Task {
-            let (result, refreshed) = await Task.detached(priority: .utility) {
-                let result = StorageCleanup.clean(caches, runningBundleIDs: Self.runningBundleIDs)
-                return (result, StorageCleanup.scan())
+            let result = await Task.detached(priority: .utility) {
+                StorageCleanup.clean(caches, runningBundleIDs: Self.runningBundleIDs)
             }.value
-            report = refreshed
-            runningApps = Self.runningBundleIDs()
             let available = result.available.map { " Şu an \(Self.bytes($0)) boş." } ?? ""
             let skipped = result.skipped == 0 ? "" : " \(result.skipped) dosya atlandı."
-            status = "\(result.removed) önbellek dosyası temizlendi.\(skipped)\(available)"
-            busy = false
+            finished("\(result.removed) önbellek dosyası temizlendi.\(skipped)\(available)")
         }
     }
 
@@ -83,20 +119,14 @@ private final class StorageCleanupModel {
         busy = true
         status = "\(file.url.lastPathComponent) arşivleniyor…"
         Task {
-            let (message, refreshed) = await Task.detached(priority: .utility) {
-                let message: String
+            finished(await Task.detached(priority: .utility) {
                 do {
                     try StorageCleanup.archive(file, to: directory)
-                    message = "\(file.url.lastPathComponent) harici diske taşındı."
+                    return "\(file.url.lastPathComponent) harici diske taşındı."
                 } catch {
-                    message = error.localizedDescription
+                    return error.localizedDescription
                 }
-                return (message, StorageCleanup.scan())
-            }.value
-            report = refreshed
-            runningApps = Self.runningBundleIDs()
-            status = message
-            busy = false
+            }.value)
         }
     }
 

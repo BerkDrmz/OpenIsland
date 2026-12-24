@@ -14,16 +14,25 @@ enum StorageCleanup {
     struct Cache: Identifiable, Sendable {
         let name: String
         let bundleID: String?
+        let bytes: Int64
         fileprivate let files: [Item]
         var id: String { name }
-        var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+
+        fileprivate init(name: String, bundleID: String?, files: [Item]) {
+            self.name = name
+            self.bundleID = bundleID
+            self.files = files
+            bytes = files.reduce(0) { $0 + $1.bytes }
+        }
     }
 
+    /// Yalnız yolu tutar: önbelleklerde on binlerce dosya olabilir ve her `URL` kendi dosya bilgisi önbelleğini taşır.
     struct Item: Identifiable, Sendable {
-        let url: URL
+        fileprivate let path: String
         let bytes: Int64
         fileprivate let identity: Identity
-        var id: URL { url }
+        var id: String { path }
+        var url: URL { URL(fileURLWithPath: path, isDirectory: false) }
     }
 
     struct Result: Sendable {
@@ -98,21 +107,23 @@ enum StorageCleanup {
         let caches = sources.compactMap { source -> Cache? in
             let directory = home.appendingPathComponent(source.path, isDirectory: true).standardizedFileURL
             guard directory.resolvingSymlinksInPath().path == directory.path,
-                  let entries = FileManager.default.enumerator(at: directory,
-                      includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { return nil }
+                  let entries = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [], options: [])
+            else { return nil }
             var files: [Item] = []
-            for case let url as URL in entries {
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                if values?.isDirectory == true {
-                    var info = stat()
-                    if lstat(url.path, &info) != 0 || info.st_dev != device { entries.skipDescendants() }
-                    continue
+            // Havuz her dosyada boşalır; yoksa bütün geçici nesneler tarama bitene kadar birikir.
+            while !Task.isCancelled, autoreleasepool(invoking: {
+                guard let url = entries.nextObject() as? URL else { return false }
+                let path = url.path
+                var info = stat()
+                guard lstat(path, &info) == 0 else { return true }
+                if info.st_mode & S_IFMT == S_IFDIR {
+                    if info.st_dev != device { entries.skipDescendants() }
+                } else if !url.lastPathComponent.hasPrefix("index"), let item = inspect(path, device: device),
+                          Double(item.identity.seconds) < oldest {
+                    files.append(item)
                 }
-                guard values?.isSymbolicLink == false, !url.lastPathComponent.hasPrefix("index"),
-                      let item = inspect(url, device: device),
-                      Double(item.identity.seconds) < oldest else { continue }
-                files.append(item)
-            }
+                return true
+            }) {}
             return files.isEmpty ? nil : Cache(name: source.name, bundleID: source.bundleID, files: files)
         }.sorted { $0.bytes > $1.bytes }
 
@@ -125,7 +136,7 @@ enum StorageCleanup {
             return (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
                 options: .skipsHiddenFiles))?.compactMap { url -> Item? in
                 if directory == temporaryDirectory, url.pathExtension != "ktrace" { return nil }
-                guard let item = inspect(url, device: device), item.bytes >= 250_000_000 else { return nil }
+                guard let item = inspect(url.path, device: device), item.bytes >= 250_000_000 else { return nil }
                 return item
             } ?? []
         }.sorted { $0.bytes > $1.bytes }
@@ -162,7 +173,7 @@ enum StorageCleanup {
               lstat(directory.path, &directoryInfo) == 0, directoryInfo.st_dev != file.identity.device else {
             throw ArchiveError.destination
         }
-        guard inspect(file.url, device: file.identity.device)?.identity == file.identity else {
+        guard inspect(file.path, device: file.identity.device)?.identity == file.identity else {
             throw ArchiveError.changed
         }
 
@@ -177,10 +188,10 @@ enum StorageCleanup {
         guard remove(file) else { throw ArchiveError.changed }
     }
 
-    private static func inspect(_ url: URL, device: dev_t) -> Item? {
+    private static func inspect(_ path: String, device: dev_t) -> Item? {
         var info = stat()
-        guard lstat(url.path, &info) == 0, eligible(info), info.st_dev == device, info.st_blocks > 0 else { return nil }
-        return Item(url: url, bytes: info.st_blocks * 512, identity: Identity(info))
+        guard lstat(path, &info) == 0, eligible(info), info.st_dev == device, info.st_blocks > 0 else { return nil }
+        return Item(path: path, bytes: info.st_blocks * 512, identity: Identity(info))
     }
 
     private static func eligible(_ info: stat) -> Bool {

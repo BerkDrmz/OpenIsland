@@ -8,6 +8,7 @@ python3 App/Tests/run-efficiency-checks.py
 
 - **Nook visibility:** compiles the exact `NookPanelView` lifecycle/layout source with service spies. Exercises dormant layout, visible/hidden/reopened state, 100 hidden layout passes and widget visibility changes. It does not access reminders, user data or permissions. The panel is attached to a window that is never displayed. This is not a full UI/AX/VoiceOver test.
 - **Storage lifecycle:** compiles the actual `SystemMonitor` and storage sources. Injected blocking I/O verifies cancellation reaches a detached reader on close/replacement/reopen, retired completions do not publish, and volume observers are released. A Foundation query already in progress cannot be force-interrupted; cancellation stops later queries.
+- **Storage cleanup:** compiles the actual cleanup sources against a throwaway home folder with 18,000 cache files. Checks which files the scan accepts, what cleaning removes and skips, that closing the window releases the scan, and that reopening after an interrupted scan shows a complete one. It briefly shows the storage window; the real home folder is never read.
 
 Optional read-only metadata A/B/B/A benchmark:
 
