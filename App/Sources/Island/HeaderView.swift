@@ -76,25 +76,13 @@ final class TabButtonView: FlippedView {
     }
 
     func retargetMotion(spec: SpringSpec) {
-        if usesLayerOpacity {
-            if opacity.isActive { updateTint(spec: spec) }
-        } else if colorAmount.isActive {
-            colorAmount.animate(to: isSelected ? 1 : 0, spec: spec)
-            colorDriver.start()
-        }
+        if opacity.isActive { updateTint(spec: spec) }
     }
-    /// Seçililik miktarı (0…1). Tek katmanlı sembollerde katman opaklığı (render sunucusunda); Pano/Mikser'de renk alfası
-    /// alt yollara ayrı uygulandığı için kare sürücüsüyle renk karışımı (SwiftUI renk animasyonu ile birebir).
+    /// Seçililik miktarı (0…1) bütün simgelerde katman opaklığıdır ve render sunucusunda oynar; simge yeniden çizilmez.
+    /// Çok parçalı simgelerde de (Pano, Mikser) renk alfasıyla aynı görüntüyü verir (ölçüm: en çok 1/255 fark).
     private lazy var opacity = LayerSpring(0) { [weak self] s in
         guard let self, let layer = self.icon.layer else { return [] }
         return [(layer, "opacity", Float(self.unselectedAlpha + (1 - self.unselectedAlpha) * s))]
-    }
-    private var colorAmount = Spring(0)
-    private lazy var colorDriver = FrameDriver(view: self) { [weak self] dt in
-        guard let self else { return false }
-        self.colorAmount.step(dt)
-        self.applyColor()
-        return self.colorAmount.isActive
     }
     private var unselectedAlpha: CGFloat { Palette.increasedContrast ? 0.7 : 0.48 }
     /// Kapsülün yüksekliği; altındaki pay yalnız tıklama alanıdır (gövdenin alt kenarına kadar).
@@ -120,25 +108,9 @@ final class TabButtonView: FlippedView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("desteklenmiyor") }
 
-    private var usesLayerOpacity: Bool { tab != .mixer && tab != .clipboard }
-
     private func updateTint(spec: SpringSpec?) {
-        let target: Double = isSelected ? 1 : 0
-        if usesLayerOpacity {
-            icon.contentTintColor = Palette.primary
-            opacity.animate(to: CGFloat(target), spec: spec)
-        } else if let spec, window != nil {
-            colorAmount.animate(to: target, spec: spec)
-            colorDriver.start()
-        } else {
-            colorAmount.set(target)
-            applyColor()
-        }
-    }
-
-    private func applyColor() {
-        let a = unselectedAlpha + (1 - unselectedAlpha) * CGFloat(colorAmount.value)
-        icon.contentTintColor = NSColor(white: 1, alpha: a)
+        icon.contentTintColor = Palette.primary
+        opacity.animate(to: isSelected ? 1 : 0, spec: spec)
     }
 
     override func layout() { super.layout(); layoutIcon() }

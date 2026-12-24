@@ -137,6 +137,18 @@ final class NativeSurfaceMotion {
         return result
     }
 
+    /// Örnek başına dizi kurmadan aynı denetim.
+    static func matches(_ path: CGPath, _ topology: [CGPathElementType]) -> Bool {
+        var index = 0, same = true
+        topology.withUnsafeBufferPointer { expected in
+            path.applyWithBlock {
+                if index >= expected.count || expected[index] != $0.pointee.type { same = false }
+                index += 1
+            }
+        }
+        return same && index == topology.count
+    }
+
     private func submit() {
         let start = CACurrentMediaTime()
         let trajectory: Trajectory
@@ -220,7 +232,7 @@ final class NativeSurfaceMotion {
         var kept = future.pose, skipped: (pose: Pose, time: Double)?
         func append(_ pose: Pose, _ time: Double) -> Bool {
             let path = pose.path(canvasWidth: canvasWidth, style: style)
-            guard Self.topology(path) == topology else { return false }
+            guard Self.matches(path, topology) else { return false }
             paths.append(path); times.append(time); kept = pose
             return true
         }

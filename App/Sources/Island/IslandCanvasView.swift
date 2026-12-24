@@ -419,13 +419,16 @@ final class IslandCanvasView: NSView {
 
     // MARK: - Kare
 
+    /// Ortam sözlüğü her okumada baştan kurulur; açılış ve kapanışta okunmaz.
+    private static let forcesClientTicks = ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_CLIENT_TICKS"] == "1"
+
     /// Do not run a second, client-side frame loop for a surface and reveal
     /// already owned by CA. Media, blur/HUD, moving host insets and invisible
     /// windows retain the original full-rate client renderer.
     private func driveSurfaceMotion() {
         let previous = compositorOnlyMotion
         let native = nativeSurface
-        let canOffload = ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_CLIENT_TICKS"] != "1"
+        let canOffload = !Self.forcesClientTicks
             && native?.ownsPath == true && window?.isVisible == true
             && model.metrics.style == .notch && topInset.value == topInset.target
             && overlay == nil && !media.requiresClientFrames
@@ -636,13 +639,14 @@ final class ContentSlot {
     var onRemovalFinished: (@MainActor () -> Void)?
     private var revealGeneration: UInt64 = 0
     private(set) var isRemoving = false
+    private static let forcesClientSurface = ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_SURFACE_CLIENT"] == "1"
 
     init(key: ContentKey, view: IslandContentView, blurs: Bool) {
         self.key = key
         self.view = view
         self.blurs = blurs
         nativeOpacity = key.usesLightweightReveal && !blurs
-            && ProcessInfo.processInfo.environment["OPENISLAND_APPKIT_SURFACE_CLIENT"] != "1"
+            && !Self.forcesClientSurface
         view.wantsLayer = true
     }
 
