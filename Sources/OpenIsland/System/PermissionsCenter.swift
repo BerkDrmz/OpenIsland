@@ -13,6 +13,7 @@ import UserNotifications
 @Observable
 final class PermissionsCenter {
     enum State: Equatable, Sendable {
+        case featureOff
         case granted
         case notGranted
         /// macOS ilk kullanımda sorar (ör. sistem sesi kaydı); önceden sorgulanabilen bir API yok.
@@ -22,6 +23,7 @@ final class PermissionsCenter {
 
         var label: String {
             switch self {
+            case .featureOff: "Özellik kapalı"
             case .granted: "İzin verildi"
             case .notGranted: "İzin verilmedi"
             case .askOnUse: "Kullanımda sorulur"
@@ -61,6 +63,12 @@ final class PermissionsCenter {
     }
 
     private(set) var states: [Kind: State] = [:]
+    var dockPreviewsEnabled = false {
+        didSet {
+            if oldValue != dockPreviewsEnabled { states[.screenCapture] = nil }
+        }
+    }
+    @ObservationIgnored private let readScreenAccess: () -> Bool
     @ObservationIgnored var onStateChange: ((Kind, State) -> Void)?
     @ObservationIgnored private let readAutomation: @Sendable (String, Bool) async -> State
     @ObservationIgnored private let launchAutomationTarget: (String) async -> Bool
@@ -70,8 +78,10 @@ final class PermissionsCenter {
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var notificationQueryPending = false
 
-    init(readAutomation: @escaping @Sendable (String, Bool) async -> State = PermissionsCenter.automationState,
+    init(readScreenAccess: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
+         readAutomation: @escaping @Sendable (String, Bool) async -> State = PermissionsCenter.automationState,
          launchAutomationTarget: @escaping (String) async -> Bool = PermissionsCenter.ensureAutomationTargetRunning) {
+        self.readScreenAccess = readScreenAccess
         self.readAutomation = readAutomation
         self.launchAutomationTarget = launchAutomationTarget
     }
@@ -108,17 +118,20 @@ final class PermissionsCenter {
 
     var entries: [Entry] {
         Kind.allCases.map { kind in
-            Entry(kind: kind, title: Self.title(kind), reason: Self.reason(kind), state: states[kind] ?? .askOnUse, isRequesting: requestingAutomation.contains(kind))
+            Entry(kind: kind, title: Self.title(kind), reason: Self.reason(kind), state: state(of: kind), isRequesting: requestingAutomation.contains(kind))
         }
     }
 
-    func state(of kind: Kind) -> State { states[kind] ?? .askOnUse }
+    func state(of kind: Kind) -> State {
+        if kind == .screenCapture && !dockPreviewsEnabled { return .featureOff }
+        return states[kind] ?? .askOnUse
+    }
 
     func refresh() {
         guard !isStopped else { return }
         var latest = states
         latest[.accessibility] = AXIsProcessTrusted() ? .granted : .notGranted
-        latest[.screenCapture] = CGPreflightScreenCaptureAccess() ? .granted : .notGranted
+        if dockPreviewsEnabled { latest[.screenCapture] = readScreenAccess() ? .granted : .notGranted }
         latest[.camera] = switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: .granted
         case .notDetermined: .askOnUse
@@ -167,6 +180,7 @@ final class PermissionsCenter {
             _ = AXIsProcessTrustedWithOptions(options)
             open(.accessibility)
         case .screenCapture:
+            guard dockPreviewsEnabled else { return }
             // Only this explicit user action requests capture access; hover never prompts.
             if !CGRequestScreenCaptureAccess() { open(.screenCapture) }
             refresh()

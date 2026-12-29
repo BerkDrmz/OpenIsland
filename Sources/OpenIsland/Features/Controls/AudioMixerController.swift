@@ -10,7 +10,7 @@ struct MixerApplication: Identifiable, Equatable {
     let processes: [AudioObjectID]
     let isPlaying: Bool
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name && lhs.processes == rhs.processes && lhs.isPlaying == rhs.isPlaying
+        lhs.id == rhs.id && lhs.bundleID == rhs.bundleID && lhs.name == rhs.name && lhs.processes == rhs.processes && lhs.isPlaying == rhs.isPlaying
     }
 }
 
@@ -28,6 +28,7 @@ final class AudioMixerController {
     private(set) var volumes: [pid_t: Float] = [:]
     private(set) var routes: [pid_t: String] = [:]
     private(set) var activeRouteCount = 0
+    private(set) var systemAudioCaptureEnabled = false
     @ObservationIgnored private var panels = 0
     @ObservationIgnored private var listenerFingerprint = ""
     @ObservationIgnored private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
@@ -49,6 +50,31 @@ final class AudioMixerController {
 
     var supportsApplicationMixer: Bool { if #available(macOS 14.2, *) { true } else { false } }
     var listenerCount: Int { listeners.count }
+    var canRouteAudio: Bool { systemAudioCaptureEnabled && supportsApplicationMixer }
+    var routingNotice: String? {
+        guard supportsApplicationMixer else { return "Uygulama sesini yönlendirmek için macOS 14.2 veya üstü gerekir." }
+        return systemAudioCaptureEnabled ? nil : "Ses yönlendirme kapalı. Ayarlar → Sistem’den açabilirsin."
+    }
+    var visibleApplications: [MixerApplication] {
+        canRouteAudio ? applications : applications.filter { DirectApplicationVolume.kind(for: $0.bundleID) != nil }
+    }
+    var alternateOutputs: [MixerDevice] { devices.filter { $0.output && $0.id != output } }
+
+    /// macOS izni tek başına yeterli değildir. Ayar kapatılınca bekleyen yönlendirmeler de silinir.
+    func setSystemAudioCaptureEnabled(_ enabled: Bool) {
+        guard systemAudioCaptureEnabled != enabled else { return }
+        systemAudioCaptureEnabled = enabled
+        cancelSnapshot()
+        if !enabled {
+            stopHardwareRoutes()
+            routes.removeAll()
+            let direct = Set(applications.filter { DirectApplicationVolume.kind(for: $0.bundleID) != nil }.map(\.id))
+            volumes = volumes.filter { direct.contains($0.key) }
+            error = nil
+        }
+        if panels > 0 && !isSleeping { refreshOffMain() }
+        attachListeners()
+    }
 
     func diagnosticState(pid: pid_t) -> String {
         guard #available(macOS 14.2, *), let route = engines[pid] as? ApplicationAudioRoute else { return "no route" }
@@ -81,10 +107,7 @@ final class AudioMixerController {
         refreshTask = nil
         cancelSnapshot()
         detachListeners()
-        if #available(macOS 14.2, *) { for engine in engines.values { (engine as? ApplicationAudioRoute)?.stop() } }
-        engines.removeAll()
-        publishRouteCount()
-        signatures.removeAll()
+        stopHardwareRoutes()
         isSleeping = false
         directWorkers.values.forEach { $0.cancel() }
         directWorkers.removeAll()
@@ -111,13 +134,13 @@ final class AudioMixerController {
     func setApplicationVolume(_ value: Float, pid: pid_t) {
         // Re-resolve helper processes on interaction as well as HAL notifications.
         // A queued process-list event must not leave the slider controlling an old tap.
-        if engines[pid] == nil,
+        if canRouteAudio, engines[pid] == nil,
            applications.contains(where: { $0.id == pid && DirectApplicationVolume.kind(for: $0.bundleID) == nil }) {
             refresh()
         }
         guard let app = applications.first(where: { $0.id == pid }) else { return }
         let direct = DirectApplicationVolume.kind(for: app.bundleID)
-        guard direct != nil || supportsApplicationMixer else { return }
+        guard direct != nil || canRouteAudio else { return }
         let level = min(max(value, 0), 1)
         volumes[pid] = level
         if let direct {
@@ -125,12 +148,12 @@ final class AudioMixerController {
             attachListeners()
             return
         }
-        guard supportsApplicationMixer else { return }
         reconcileRoutes()
         attachListeners()
     }
     func setApplicationOutput(_ uid: String, pid: pid_t) {
-        routes[pid] = uid.isEmpty ? nil : uid
+        guard canRouteAudio, applications.contains(where: { $0.id == pid }) else { return }
+        routes[pid] = alternateOutputs.contains(where: { $0.uid == uid }) ? uid : nil
         reconcileRoutes()
         attachListeners()
     }
@@ -148,7 +171,7 @@ final class AudioMixerController {
     }
 
     func refresh() {
-        apply(MixerSnapshot.read(excluding: ProcessInfo.processInfo.processIdentifier))
+        apply(MixerSnapshot.read(excluding: ProcessInfo.processInfo.processIdentifier, includeProcesses: canRouteAudio))
     }
 
     /// Core Audio ve uygulama listesi ana iş parçacığı dışında okunur, sonuç ana aktörde uygulanır. Okuma sürerken gelen
@@ -159,8 +182,11 @@ final class AudioMixerController {
         snapshotAgain = false
         let generation = snapshotGeneration
         let pid = ProcessInfo.processInfo.processIdentifier
+        let includeProcesses = canRouteAudio
         Task { [weak self] in
-            let snapshot = await Task.detached(priority: .userInitiated) { MixerSnapshot.read(excluding: pid) }.value
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                MixerSnapshot.read(excluding: pid, includeProcesses: includeProcesses)
+            }.value
             guard let self else { return }
             self.snapshotReading = false
             if self.snapshotAgain { self.refreshOffMain(); return }
@@ -193,14 +219,16 @@ final class AudioMixerController {
                                     processes: app.processes, isPlaying: app.isPlaying)
         }
         if applications != next { applications = next }
-        let existing = Set(next.map(\.id))
+        // A reused PID must never inherit a previous app's routing request.
+        let existing = Set(next.filter { previous[$0.id]?.bundleID == $0.bundleID }.map(\.id))
         volumes = volumes.filter { existing.contains($0.key) }
-        routes = routes.filter { existing.contains($0.key) }
+        let defaultUID = devices.first { $0.id == output }?.uid
+        routes = routes.filter { existing.contains($0.key) && $0.value != defaultUID }
         reconcileRoutes()
     }
 
     private func reconcileRoutes() {
-        guard #available(macOS 14.2, *) else { return }
+        guard #available(macOS 14.2, *), systemAudioCaptureEnabled else { return }
         defer { publishRouteCount() }
         guard !isSleeping else { return }
         var retained = Set<pid_t>()
@@ -283,7 +311,7 @@ final class AudioMixerController {
                          kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice] {
             properties.append((AudioHardwareAccess.system, AudioHardwareAccess.address(selector)))
         }
-        if #available(macOS 14.2, *) {
+        if #available(macOS 14.2, *), systemAudioCaptureEnabled {
             properties.append((AudioHardwareAccess.system, AudioHardwareAccess.address(kAudioHardwarePropertyProcessObjectList)))
             for app in applications where panels > 0 || adjusted.contains(app.id) {
                 for process in app.processes {
@@ -444,7 +472,7 @@ struct MixerSnapshot: Sendable {
     let inputLevel: Float?
     let applications: [Application]
 
-    static func read(excluding ownPID: pid_t) -> MixerSnapshot {
+    static func read(excluding ownPID: pid_t, includeProcesses: Bool) -> MixerSnapshot {
         let hardware = AudioHardwareAccess.self
         let output = hardware.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
         let input = hardware.defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
@@ -453,8 +481,8 @@ struct MixerSnapshot: Sendable {
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != ownPID
         }
-        let owners = running.map { (app: $0, pid: $0.processIdentifier, bundleID: $0.bundleIdentifier, path: $0.bundleURL?.path) }
-        if #available(macOS 14.2, *) {
+        if #available(macOS 14.2, *), includeProcesses {
+            let owners = running.map { (app: $0, pid: $0.processIdentifier, bundleID: $0.bundleIdentifier, path: $0.bundleURL?.path) }
             for object in hardware.objects(hardware.system, kAudioHardwarePropertyProcessObjectList) {
                 guard let pid = hardware.scalar(object, kAudioProcessPropertyPID, initial: pid_t(0)), pid != 0 else { continue }
                 let process = NSRunningApplication(processIdentifier: pid)

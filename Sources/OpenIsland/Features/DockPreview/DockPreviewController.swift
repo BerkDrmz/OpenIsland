@@ -66,12 +66,12 @@ final class DockPreviewController {
     private var dismissMonitor: Any?
 
     func configure(enabled: Bool) {
-        self.enabled = enabled
+        guard enabled && accessibilityTrusted() else { stop(); return }
+        self.enabled = true
         screenFrames = NSScreen.screens.map(\.frame)
-        let allowed = enabled && screenCaptureAllowed()
+        let allowed = screenCaptureAllowed()
         if allowed != screenAccess { dismiss() }
         screenAccess = allowed
-        guard enabled && accessibilityTrusted() else { stop(); return }
         guard globalMonitor == nil else { return }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: .mouseMoved
@@ -110,6 +110,7 @@ final class DockPreviewController {
 
     func stop() {
         enabled = false
+        screenAccess = false
         dismiss()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
@@ -394,7 +395,7 @@ final class DockPreviewController {
         panel?.setFrame(frame, display: false)
         panel?.orderFrontRegardless()
 
-        guard screenAccess else { return }
+        guard enabled, screenAccess, generation == token, !Task.isCancelled else { return }
         let availableWindows = (try? await captureCatalog(target.app.processIdentifier)) ?? []
         guard !Task.isCancelled, enabled, generation == token, !target.app.isTerminated else { return }
         var available = availableWindows
@@ -434,6 +435,7 @@ final class DockPreviewController {
             let token = generation
             captureCount += 1
             captureTasks[id] = Task { [weak self] in
+                guard !Task.isCancelled, self?.generation == token, self?.enabled == true, self?.screenAccess == true else { return }
                 let image = try? await Self.capture(window)
                 guard !Task.isCancelled, let self, self.generation == token, self.enabled else { return }
                 self.captureTasks[id] = nil

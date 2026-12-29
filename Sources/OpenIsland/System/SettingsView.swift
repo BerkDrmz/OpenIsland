@@ -117,8 +117,13 @@ private struct GeneralSettings: View {
 
             Section {
                 Toggle("Dock'ta pencere önizlemeleri", isOn: $preferences.dockWindowPreviews)
-                Text("Uygulama simgesinde durunca açık pencereleri gösterir; tıklayınca seçili pencereye geçer. Erişilebilirlik ve ekran erişimi gerekir. Görüntüler kaydedilmez; sürekli ekran yakalama yapılmaz.")
+                Text("Dock simgesinin üzerinde durduğunda her görünür pencere kartı için tek kare alır. Erişilebilirlik ve ekran izni gerekir.")
                     .font(.caption).foregroundStyle(.secondary)
+                if #available(macOS 14.2, *) {
+                    Toggle("Uygulama sesini yönlendir", isOn: $preferences.systemAudioCaptureEnabled)
+                    Text("Mikserde seçtiğin uygulamanın sesini işler. macOS bunu sistem sesi kaydı olarak gösterir. Spotify ve Müzik ses düzeyi için gerekmez.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Toggle("Son pencereyi kırmızı düğmeden kapatınca uygulamadan çık", isOn: $preferences.quitOnLastWindowClose)
                 Text("Erişilebilirlik izni gerekir. Diğer açık pencereler ve kaydetme uyarıları korunur; Finder kapanmaz.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -331,14 +336,14 @@ private struct PermissionRow: View {
         case .granted: "checkmark.circle.fill"
         case .notGranted: "xmark.circle"
         case .askOnUse: "questionmark.circle"
-        case .unsupported: "minus.circle"
+        case .unsupported, .featureOff: "minus.circle"
         case .unavailable: "exclamationmark.circle"
         }
     }
 
     private var actionTitle: String? {
         switch entry.state {
-        case .granted, .unsupported:
+        case .granted, .unsupported, .featureOff:
             nil
         case .askOnUse:
             // Pano için önceden izin istenemez; yalnızca ilgili bölme açılabilir.

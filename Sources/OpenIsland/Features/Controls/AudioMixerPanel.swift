@@ -24,11 +24,11 @@ struct AudioMixerPanel: View {
                     deviceControl("Mikrofon", symbol: "mic", id: mixer.input,
                                   selector: kAudioHardwarePropertyDefaultInputDevice, input: true, level: mixer.inputLevel)
                     Divider().overlay(IslandPalette.separator)
-                    if !mixer.supportsApplicationMixer {
-                        Text("Uygulama başına ses kontrolü macOS 14.2 veya üstünü gerektirir.")
+                    if let notice = mixer.routingNotice {
+                        Text(notice)
                             .font(IslandType.caption).foregroundStyle(.secondary)
                     }
-                    ForEach(mixer.applications) { app in
+                    ForEach(mixer.visibleApplications) { app in
                         applicationRow(app)
                     }
                 }
@@ -79,7 +79,7 @@ struct AudioMixerPanel: View {
     private func applicationRow(_ app: MixerApplication) -> some View {
         let volume = mixer.volumes[app.id] ?? 1
         let direct = DirectApplicationVolume.kind(for: app.bundleID)
-        let hasAudio = direct != nil || (mixer.supportsApplicationMixer && !app.processes.isEmpty)
+        let hasAudio = direct != nil || (mixer.canRouteAudio && !app.processes.isEmpty)
         return HStack(alignment: .top, spacing: 10) {
             Group {
                 if let icon = app.icon { Image(nsImage: icon).resizable() }
@@ -90,14 +90,16 @@ struct AudioMixerPanel: View {
                 HStack {
                     Text(app.name).font(IslandType.caption).lineLimit(1)
                     Spacer(minLength: 4)
-                    Picker("\(app.name) ses çıkışı", selection: Binding(get: { mixer.routes[app.id] ?? "" },
-                                                                         set: { mixer.setApplicationOutput($0, pid: app.id) })) {
-                        Text("Varsayılan").tag("")
-                        ForEach(mixer.devices.filter(\.output)) { Text($0.name).tag($0.uid) }
+                    if mixer.canRouteAudio {
+                        Picker("\(app.name) ses çıkışı", selection: Binding(get: { mixer.routes[app.id] ?? "" },
+                                                                             set: { mixer.setApplicationOutput($0, pid: app.id) })) {
+                            Text("Varsayılan").tag("")
+                            ForEach(mixer.alternateOutputs) { Text($0.name).tag($0.uid) }
+                        }
+                        .labelsHidden().controlSize(.mini).frame(maxWidth: 142)
+                        .disabled(!hasAudio)
+                        .help(direct != nil ? "Farklı çıkış aygıtı macOS Sistem Sesi Kaydı izni gerektirir" : "Uygulama ses çıkışı; sistem sesi erişimi gerektirir")
                     }
-                    .labelsHidden().controlSize(.mini).frame(maxWidth: 142)
-                    .disabled(!mixer.supportsApplicationMixer || !hasAudio)
-                    .help(direct != nil ? "Farklı çıkış aygıtı macOS Sistem Sesi Kaydı izni gerektirir" : "Uygulama ses çıkışı; sistem sesi erişimi gerektirir")
                     Menu {
                         Button("Varsayılan sesi geri yükle") { mixer.restoreApplication(app.id) }
                     } label: { Image(systemName: "ellipsis") }

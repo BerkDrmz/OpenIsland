@@ -27,6 +27,7 @@ enum MotionStyle { case expressive, natural, reduced }
         }
         let mixer = AudioMixerController()
         mixer.showPanel()
+        checkCaptureConsent(mixer)
         let baseline = mixer.listenerCount
         precondition(baseline > 0, "Hardware listeners did not register")
         precondition(mixer.activeRouteCount == 0, "Opening the panel must not capture audio")
@@ -87,6 +88,39 @@ enum MotionStyle { case expressive, natural, reduced }
             window.close()
             preview.shutdown()
         }
+    }
+
+    @MainActor static func checkCaptureConsent(_ mixer: AudioMixerController) {
+        precondition(!mixer.systemAudioCaptureEnabled && !mixer.canRouteAudio)
+        precondition(mixer.applications.allSatisfy { $0.processes.isEmpty && !$0.isPlaying })
+        precondition(mixer.visibleApplications.allSatisfy { DirectApplicationVolume.kind(for: $0.bundleID) != nil })
+        precondition(DirectApplicationVolume.kind(for: "com.spotify.client") == .spotify)
+        precondition(DirectApplicationVolume.kind(for: "com.apple.Music") == .music)
+        precondition(!mixer.alternateOutputs.contains { $0.id == mixer.output })
+        if let indirect = mixer.applications.first(where: { DirectApplicationVolume.kind(for: $0.bundleID) == nil }) {
+            mixer.setApplicationVolume(0.5, pid: indirect.id)
+            precondition(mixer.volumes[indirect.id] == nil, "Disabled mixer queued an indirect gain")
+        }
+        // Keep the initial, process-free snapshot throughout this synchronous check.
+        // No app audio can be routed and no direct volume command is issued.
+        if mixer.supportsApplicationMixer, let app = mixer.applications.first,
+           let alternate = mixer.alternateOutputs.first {
+            mixer.setApplicationOutput(alternate.uid, pid: app.id)
+            precondition(mixer.routes.isEmpty, "Disabled mixer queued an output")
+            mixer.setSystemAudioCaptureEnabled(true)
+            if let current = mixer.devices.first(where: { $0.id == mixer.output }) {
+                mixer.setApplicationOutput(current.uid, pid: app.id)
+                precondition(mixer.routes.isEmpty, "Default output must not create a private route")
+            }
+            mixer.setApplicationOutput(alternate.uid, pid: app.id)
+            precondition(mixer.routes[app.id] == alternate.uid && mixer.activeRouteCount == 0)
+            mixer.setSystemAudioCaptureEnabled(false)
+            precondition(mixer.routes.isEmpty && mixer.activeRouteCount == 0)
+        }
+        mixer.setSystemAudioCaptureEnabled(true)
+        precondition(mixer.routes.isEmpty && mixer.activeRouteCount == 0, "Re-enabling revived a route")
+        mixer.setSystemAudioCaptureEnabled(false)
+        print("PASS: system audio requires explicit opt-in, no routes survive revocation")
     }
 
     static func checkGainBuffers() {

@@ -37,6 +37,7 @@ enum MotionStyle { case expressive, natural, reduced }
   output=URL(fileURLWithPath:args[3]).resolvingSymlinksInPath()
   guard output.path.hasPrefix(root.appendingPathComponent("runs").path+"/")else{exit(78)}
   mixer=AudioMixerController()
+  mixer.setSystemAudioCaptureEnabled(true)
   Task {await run(pid:pid)}
  }
  func state(_ pid:pid_t)->[String:Any]{

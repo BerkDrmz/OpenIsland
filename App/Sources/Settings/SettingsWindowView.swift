@@ -342,10 +342,15 @@ enum SettingsContent {
     static func system(_ environment: AppEnvironment) -> NSView {
         let p = environment.preferences
         p.refreshLaunchAtLogin()
-        let form = SettingsFormView(title: "Sistem", subtitle: "Dock, pencere kapatma, başlangıç ve güncelleme davranışları.", sections: [
-            SettingsSection(header: "Pencereler ve Dock", rows: [
+        let form = SettingsFormView(title: "Sistem", subtitle: "Ekran, ses, pencereler, başlangıç ve güncelleme ayarları.", sections: [
+            SettingsSection(header: "Ekran ve sistem sesi", rows: [
                 toggle(p, "Dock'ta pencere önizlemeleri", \.dockWindowPreviews, symbol: "dock.rectangle", tint: .systemBlue,
-                       detail: "Uygulama simgesinde durunca açık pencereleri gösterir; tıklayınca seçili pencereye geçer. Erişilebilirlik ve ekran erişimi gerekir. Görüntüler kaydedilmez; sürekli ekran yakalama yapılmaz."),
+                       detail: "Dock simgesinin üzerinde durduğunda her görünür pencere kartı için tek kare alır. Erişilebilirlik ve ekran izni gerekir."),
+                toggle(p, "Uygulama sesini yönlendir", \.systemAudioCaptureEnabled, symbol: "waveform", tint: .systemPurple,
+                       detail: "Mikserde seçtiğin uygulamanın sesini işler. macOS bunu sistem sesi kaydı olarak gösterir. Spotify ve Müzik ses düzeyi için gerekmez.",
+                       enabled: { environment.audioMixer.supportsApplicationMixer }),
+            ]),
+            SettingsSection(header: "Pencereler", rows: [
                 toggle(p, "Son pencereyi kırmızı düğmeden kapatınca uygulamadan çık", \.quitOnLastWindowClose, symbol: "xmark.circle.fill", tint: .systemRed,
                        detail: "Erişilebilirlik izni gerekir. Diğer açık pencereler ve kaydetme uyarıları korunur; Finder kapanmaz."),
             ]),
@@ -503,14 +508,14 @@ enum SettingsContent {
         case .granted: "checkmark.circle.fill"
         case .notGranted: "xmark.circle"
         case .askOnUse: "questionmark.circle"
-        case .unsupported: "minus.circle"
+        case .unsupported, .featureOff: "minus.circle"
         case .unavailable: "exclamationmark.circle"
         }
     }
 
     private static func permissionAction(_ entry: PermissionsCenter.Entry) -> String? {
         switch entry.state {
-        case .granted, .unsupported: nil
+        case .granted, .unsupported, .featureOff: nil
         case .askOnUse: entry.kind == .clipboard ? "Ayarlar" : "İzin İste"
         case .notGranted: "Ayarları Aç"
         case .unavailable: "Yeniden Dene"

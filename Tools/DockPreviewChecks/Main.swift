@@ -9,6 +9,17 @@ import IslandCore
         if ProcessInfo.processInfo.environment["OPENISLAND_DOCK_CHECK_LIGHT_APPEARANCE"] == "1" {
             NSApp.appearance = NSAppearance(named: .aqua)
         }
+        var reads = 0
+        let off = DockPreviewController(accessibilityTrusted: { true }, screenCaptureAllowed: { reads += 1; return true })
+        off.configure(enabled: false)
+        off.pointerMoved(to: .zero)
+        precondition(reads == 0 && off.monitorCount == 0 && off.captureCount == 0)
+        off.configure(enabled: true)
+        off.configure(enabled: false)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        off.pointerMoved(to: .zero)
+        precondition(reads == 1 && off.monitorCount == 0 && off.observerCount == 0 && off.pendingCaptureCount == 0)
+        print("PASS Dock: existing permission cannot activate disabled previews, including after wake")
         let denied = DockPreviewController(accessibilityTrusted: { false }, screenCaptureAllowed: { false })
         denied.configure(enabled: true)
         precondition(denied.monitorCount == 0 && denied.observerCount == 0)

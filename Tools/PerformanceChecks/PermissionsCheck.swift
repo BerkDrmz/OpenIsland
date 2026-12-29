@@ -28,6 +28,19 @@ import AppKit
 @main struct PermissionsCheck {
     @MainActor static func settle() async { for _ in 0..<50 { await Task.yield() } }
     @MainActor static func main() async {
+        var screenReads = 0
+        let privacy = PermissionsCenter(readScreenAccess: { screenReads += 1; return true },
+                                        readAutomation: { _, _ in .askOnUse })
+        privacy.refresh()
+        precondition(screenReads == 0 && privacy.state(of: .screenCapture) == .featureOff)
+        privacy.dockPreviewsEnabled = true
+        privacy.refresh()
+        precondition(screenReads == 1 && privacy.state(of: .screenCapture) == .granted)
+        privacy.dockPreviewsEnabled = false
+        privacy.refresh()
+        precondition(screenReads == 1 && privacy.entries.first { $0.kind == .screenCapture }?.state == .featureOff)
+        privacy.stop()
+        print("PASS Permissions: no screen permission checks before opt-in or after disabling previews")
         let probe = PermissionProbe()
         let center = PermissionsCenter(readAutomation: { await probe.read($0, $1) },
                                        launchAutomationTarget: { await probe.launch($0) })

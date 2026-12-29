@@ -16,8 +16,7 @@ final class MixerPanelView: FlippedView, IslandPanel {
     private let system: DeviceControlView
     private let input: DeviceControlView
     private let applications = GlassTile()
-    private let unsupported = TextLabel("Uygulama başına ses kontrolü macOS 14.2 veya üstünü gerektirir.",
-                                        font: Fonts.caption, color: .secondaryLabelColor)
+    private let routingNotice = TextLabel("", font: Fonts.caption, color: .secondaryLabelColor)
     private var rows: [pid_t: ApplicationRowView] = [:]
     private var order: [pid_t] = []
     private let errorLabel = TextLabel("", font: Fonts.caption2, color: .systemOrange)
@@ -27,6 +26,7 @@ final class MixerPanelView: FlippedView, IslandPanel {
     private let settingsButton: PillButton
     private let quitButton = PillButton("Çık", symbol: "power") { NSApp.terminate(nil) }
     private lazy var observer = Observer(track: { [mixer] in
+        _ = mixer.systemAudioCaptureEnabled
         _ = mixer.devices; _ = mixer.applications; _ = mixer.output; _ = mixer.systemOutput; _ = mixer.input
         _ = mixer.outputLevel; _ = mixer.inputLevel; _ = mixer.error; _ = mixer.volumes; _ = mixer.routes; _ = mixer.activeRouteCount
     }, apply: { [weak self] in self?.update() })
@@ -48,9 +48,9 @@ final class MixerPanelView: FlippedView, IslandPanel {
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
         scroll.documentView = document
-        [output, input, system, header, routes, unsupported, applications].forEach(document.addSubview)
-        unsupported.isHidden = mixer.supportsApplicationMixer
-        unsupported.maximumLines = 0
+        [output, input, system, header, routes, routingNotice, applications].forEach(document.addSubview)
+        routingNotice.isHidden = true
+        routingNotice.maximumLines = 0
         errorLabel.maximumLines = 0
         errorClose.addSubview(errorIcon)
         errorClose.setAccessibilityLabel("Hata mesajını kapat")
@@ -97,9 +97,12 @@ final class MixerPanelView: FlippedView, IslandPanel {
         output.update(id: mixer.output, level: mixer.outputLevel)
         system.update(id: mixer.systemOutput, level: nil)
         input.update(id: mixer.input, level: mixer.inputLevel)
-        let ids = mixer.applications.map(\.id)
+        routingNotice.isHidden = mixer.routingNotice == nil
+        routingNotice.set(mixer.routingNotice ?? "")
+        let visible = mixer.visibleApplications
+        let ids = visible.map(\.id)
         for (id, row) in rows where !ids.contains(id) { row.removeFromSuperview(); rows[id] = nil }
-        for app in mixer.applications {
+        for app in visible {
             if let row = rows[app.id] { row.update(app) } else {
                 let row = ApplicationRowView(app: app, mixer: mixer)
                 rows[app.id] = row
@@ -150,9 +153,9 @@ final class MixerPanelView: FlippedView, IslandPanel {
         var y = max(output.preferredHeight, input.preferredHeight) + gap
         system.frame = CGRect(x: 0, y: y, width: width, height: system.preferredHeight)
         y += system.preferredHeight
-        if !unsupported.isHidden {
-            let h = unsupported.height(forWidth: max(width - 8, 0))
-            unsupported.frame = CGRect(x: 4, y: y + 8, width: max(width - 8, 0), height: h)
+        if !routingNotice.isHidden {
+            let h = routingNotice.height(forWidth: max(width - 8, 0))
+            routingNotice.frame = CGRect(x: 4, y: y + 8, width: max(width - 8, 0), height: h)
             y += 8 + h
         }
         if !order.isEmpty {
@@ -390,12 +393,12 @@ private final class ApplicationRowView: FlippedView {
     func update(_ app: MixerApplication) {
         self.app = app
         let direct = DirectApplicationVolume.kind(for: app.bundleID)
-        let audio = direct != nil || (mixer.supportsApplicationMixer && !app.processes.isEmpty)
+        let audio = direct != nil || (mixer.canRouteAudio && !app.processes.isEmpty)
         icon.image = app.icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
         icon.alphaValue = audio ? 1 : 0.45
         name.set(app.name)
         name.textColor = audio ? Palette.primary : Palette.secondary
-        let devices = mixer.devices.filter(\.output)
+        let devices = mixer.alternateOutputs
         let signature = [""] + devices.map(\.uid)
         if signature != routeSignature {
             routeSignature = signature
@@ -407,8 +410,8 @@ private final class ApplicationRowView: FlippedView {
         if let index = route.itemArray.firstIndex(where: { ($0.representedObject as? String) == current }), route.indexOfSelectedItem != index {
             route.selectItem(at: index)
         }
-        route.isEnabled = mixer.supportsApplicationMixer && audio
-        route.isHidden = !audio
+        route.isEnabled = mixer.canRouteAudio && audio
+        route.isHidden = !route.isEnabled
         let routeHelp = direct != nil ? "Farklı çıkış aygıtı macOS Sistem Sesi Kaydı izni gerektirir" : "Uygulama ses çıkışı; sistem sesi erişimi gerektirir"
         route.toolTip = routeHelp
         route.setAccessibilityHelp(routeHelp)
@@ -452,7 +455,7 @@ private final class ApplicationRowView: FlippedView {
         let x: CGFloat = 9 + 30 + 9, right = moreCircle.frame.minX - 9
         separator.frame = CGRect(x: x, y: 0, width: max(w - x, 0), height: 0.5)
         let line = CGRect(x: x, y: 6, width: max(right - x, 0), height: 18)
-        let status = noAudio.isHidden ? route.preferredWidth : noAudio.naturalWidth
+        let status = noAudio.isHidden ? (route.isHidden ? 0 : route.preferredWidth) : noAudio.naturalWidth
         let sw = min(status, line.width * 0.6)
         route.setAlignmentFrame(pixelRect(CGRect(x: right - 2 - sw, y: line.minY, width: sw, height: line.height)))
         noAudio.frame = CGRect(x: right - 2 - sw, y: line.midY - noAudio.lineHeight / 2, width: sw, height: noAudio.lineHeight)

@@ -25,11 +25,11 @@ Boşta gereksiz işlem yapmamaya odaklanır.
 | Dosya rafı | Çift bölge (raf + AirDrop), çoklu seçim, Quick Look, topluca sürükleme, yeniden açılışta kalıcı, Fotoğraflar/Mail'den file promise; dosya işlemleri: Zip'le, Arşivi aç, Resmi sıkıştır, Yolu kopyala |
 | Araçlar | Bağlantıdan indirme, Pomodoro, takvim, Apple Anımsatıcılar (bugün, tamamla, ekle; başlık → Anımsatıcılar), Quick Notes, uygulama/bağlantı/Shortcuts başlatıcı; isteğe bağlı kaldırıcı ve önbellek temizleyici |
 | Sistem | Eşit yükseklikte CPU/GPU, bellek ve ekran kontrol sütunları; disklerin kullanılabilir alanı. Sıcaklık, eşleşen sensör grubunun son okumadaki en yüksek geçerli değeridir; ortalama veya geçmiş tepe tutulmaz. CPU/GPU sensör gruplaması belgelenmemiştir. Canlı ölçüm yalnızca sekme görünürken çalışır; desteklenmeyen sensörler değer uydurmadan gösterilir |
-| Ses Mikseri | Çıkış, sistem sesi ve mikrofon aygıtları; uygulama bazında ses seviyesi ve çıkış yönlendirme. macOS 14.2+ Core Audio desteği ve sistem sesi izni gerekir; ses dosyası kaydedilmez. Varsayılan seviyede ses işleme yolu kurulmaz |
+| Ses Mikseri | Sistem çıkışını, uyarı seslerini ve mikrofon düzeyini ayarlayabilirsin. Spotify ve Müzik kendi ses denetimlerini kullanır. Uygulama bazında ses yönlendirme varsayılan olarak kapalıdır. |
 | Son pencerede çıkış | Ayarlar → Sistem'den yönetilir. Erişilebilirlik izniyle son pencerenin kırmızı düğmesi uygulamadan normal çıkış ister; diğer pencereler, kaydetme uyarıları ve Finder korunur |
 | Bağlantıdan indirme | Pano'daki **İndir**: YouTube, Facebook, X ve TikTok video bağlantısı; **Video + ses / Yalnız video / Yalnız ses**, kaynakta gerçekten bulunan kaliteler (büyütme yok), yeniden kodlamadan birleştirme. YouTube için isteğe bağlı motor ilk kullanımda onayla indirilir — ayrıntılar aşağıda |
 | Bağlantı temizleme | Pano'daki bağlantıya sağ tık → **Takipsiz bağlantıyı kopyala**. Yalnızca tanımlı UTM/tıklama takip parametrelerini çevrimdışı kaldırır; asıl geçmiş kaydını ve diğer parametreleri korur. Bilinen imzalı/kimlik bilgili bağlantılar değiştirilmez; otomatik izleme veya ağ isteği yoktur |
-| Dock pencere önizlemeleri | Dock simgesine gelince yapay bekleme olmadan uygulamanın açık ve küçültülmüş pencere kartları açılır; küçük resimler hazır oldukça yüklenir; önizlemeye tıklayınca seçili pencereye geçilir. Ayarlar → Sistem'den kapatılabilir. Erişilebilirlik ve ekran erişimi gerekir; gösterilen kartlar için tek kare alınır, ses/video/dosya kaydı ve boşta pencere taraması yapılmaz. Panel kapanınca görüntüler bırakılır |
+| Dock pencere önizlemeleri | Varsayılan olarak kapalıdır. Açıkken Dock simgesinin üzerine geldiğinde pencere kartları görünür. Bir karta tıklayarak o pencereye geçebilirsin. |
 | Jestler | İki parmak yatay: parça (yön ters çevrilebilir); dikey: ses |
 | Ada menüsü | Sağ tık: adayı aç/kapat, açık tut, demo modu (ekran kaydı için ada kendiliğinden kapanmaz), Ayarlar, Çık |
 | Çentiksiz ekranlar | Harici monitör ve çentiksiz Mac'lerde menü çubuğunun hemen altında yüzen ada |
@@ -42,9 +42,8 @@ Sekmeler açık adanın altında, her görünümde aynı yerdedir ve tek tıkla 
 
 Boşta düşük CPU kullanımı hedeflenir. Animasyonlar ve aktif özellikler işlem gerektirir;
 CPU, GPU ve pil tüketimi cihaz, macOS sürümü ve kullanım koşullarına göre değişir.
-Dock önizlemeleri görünür kart başına küçük bir tek kare alır; statik paneli tekrar yakalamaz.
-Ses mikseri varsayılan %100 seviyede ve varsayılan çıkışta ses işleme yolu kurmaz; ara seviyelerde
-ses örneklerini işlemek gereklidir. Aktif animasyon veya ses işlemi için sıfır tüketim garanti edilmez.
+Dock önizlemelerini açarsan görünür kart başına tek kare alınır. Panel kapanınca görüntüler bellekten bırakılır.
+Uygulama sesini yönlendirmeyi kapattığında etkin özel ses yolları durur ve bekleyen yönlendirmeler silinir.
 
 **3 Kasım 2026 AppKit güncellemesi:** yumuşak aç/kapa hareketi korunurken, Core Animation'ın
 zaten çizdiği yüzey için gereksiz ikinci istemci kare döngüsü kaldırıldı. Medya, HUD ve diğer
@@ -180,12 +179,17 @@ Mevcut erişim izinleriyle üç geçici test penceresinde gerçek görüntü ve 
 
 ## İzinler
 
+**Ayarlar → Sistem → Ekran ve sistem sesi** bölümündeki iki seçenek birbirinden bağımsızdır.
+İlk kurulumda ve eski sürümden geçişte ikisi de kapalı başlar. Önceden verilmiş macOS izinleri bu seçenekleri açmaz.
+
+- **Dock'ta pencere önizlemeleri** açıkken pencere küçük resimleri için ekran erişimi gerekir. İzin olmadan pencere başlıklarıyla seçim yapılabilir.
+- **Uygulama sesini yönlendir** (macOS 14.2 ve üzeri) açıkken mikserde bir uygulamayı farklı bir çıkışa gönderebilir veya kendi ses denetimi olmayan uygulamaların sesini ayarlayabilirsin. macOS bu işlemi sistem sesi kaydı olarak gösterir. Ses dosyası oluşturulmaz. Spotify ve Müzik'in kendi ses düzeylerini ayarlamak için bu seçeneği açman gerekmez.
+
 Hiçbiri zorunlu değildir; izin verilmeyen özellik sessizce geriler. Menü çubuğundaki kapsül simgesi ›
 **Ayarlar… › İzinler** sayfası her iznin durumunu (İzin verildi / İzin verilmedi / Kullanımda
 sorulur / Desteklenmiyor) ve nedenini gösterir:
 
 - **Erişilebilirlik**: Dock simgelerini/pencerelerini tanımak ve seçili pencereye geçmek, son pencerenin kırmızı düğmesinde normal çıkış istemek, ⌘C/⌘X pano olayları için.
-- **Ekran erişimi**: yalnızca Dock önizlemelerinde gösterilen pencerelerin küçük görüntülerini almak için. Ses veya video kaydedilmez; görüntü dosyaları oluşturulmaz. İzin verilmezse pencere başlıklarıyla seçim yapılabilir.
 - **Kamera**: Quick Mirror için.
 - **Otomasyon (Spotify, Müzik)**: parça bilgisi ve oynatma kontrolü için.
 - **Takvimler / Anımsatıcılar**: yaklaşan etkinlikler ve bugünkü anımsatıcılar için.

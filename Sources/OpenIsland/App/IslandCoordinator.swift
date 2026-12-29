@@ -453,6 +453,8 @@ final class IslandCoordinator {
     private func applyPreferences() {
         let prefs = environment.preferences
         if !prefs.unlockNotices { cancelUnlockVisibilityWait() }
+        environment.audioMixer.setSystemAudioCaptureEnabled(prefs.systemAudioCaptureEnabled)
+        environment.permissions.dockPreviewsEnabled = prefs.dockWindowPreviews
         environment.quitOnClose.configure(enabled: prefs.quitOnLastWindowClose)
         environment.dockPreviews.configure(enabled: prefs.dockWindowPreviews)
         environment.system.privateEnabled = prefs.systemPrivateSensors

@@ -36,7 +36,10 @@ final class Preferences {
 
     var expandsOnHover: Bool { didSet { persist(expandsOnHover, "expandsOnHover") } }
     var quitOnLastWindowClose: Bool { didSet { persist(quitOnLastWindowClose, "quitOnLastWindowClose") } }
-    var dockWindowPreviews: Bool { didSet { persist(dockWindowPreviews, "dockWindowPreviews") } }
+    // Eski sürümlerde Dock önizlemeleri varsayılan olarak açıktı. Eski değer veya
+    // macOS izni, bu iki özellik için açık bir kullanıcı seçimi yerine geçmez.
+    var dockWindowPreviews: Bool { didSet { persist(dockWindowPreviews, "dockPreviewsOptIn") } }
+    var systemAudioCaptureEnabled: Bool { didSet { persist(systemAudioCaptureEnabled, "systemAudioOptIn") } }
     var hapticsEnabled: Bool { didSet { persist(hapticsEnabled, "hapticsEnabled") } }
     /// Düşük Güç Modu'nda veya Mac ısındığında müzik nabzını sabitle ve hareketi kısalt (`EnergyRules`).
     var energySaving: Bool { didSet { persist(energySaving, "energySaving") } }
@@ -167,7 +170,8 @@ final class Preferences {
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         expandsOnHover = bool("expandsOnHover", true)
         quitOnLastWindowClose = bool("quitOnLastWindowClose", true)
-        dockWindowPreviews = bool("dockWindowPreviews", true)
+        dockWindowPreviews = bool("dockPreviewsOptIn", false)
+        systemAudioCaptureEnabled = bool("systemAudioOptIn", false)
         hapticsEnabled = bool("hapticsEnabled", true)
         energySaving = bool("energySaving", true)
         albumColoredPulse = bool("albumColoredPulse", true)
