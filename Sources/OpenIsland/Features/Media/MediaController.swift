@@ -31,6 +31,9 @@ final class MediaController {
     @ObservationIgnored private var cachedApplication: NSRunningApplication?
     /// Görünür süre çubuğu sayısı (her ekranın kendi adası olabilir).
     @ObservationIgnored private var positionWatchers = 0
+    /// Bilgi boşaldıktan sonra oturumun bitmiş sayılması için beklenen süre (bkz. `reconcile`).
+    @ObservationIgnored var sessionEndGrace: Duration = .seconds(2.5)
+    @ObservationIgnored private var sessionEndTask: Task<Void, Never>?
 
     var isPlaying: Bool { nowPlaying?.isPlaying ?? false }
 
@@ -63,6 +66,8 @@ final class MediaController {
 
     func stop() {
         sources.forEach { $0.stop() }
+        sessionEndTask?.cancel()
+        sessionEndTask = nil
     }
 
     /// Uyanmada: kapanmış/geri çekilmiş arka uçlara (adaptör, AppleScript) yeni bir sınırlı hak.
@@ -160,8 +165,30 @@ final class MediaController {
 
     private func receive(_ info: NowPlayingInfo?, from id: String) {
         latest[id] = info
+        reconcile(endingSession: false)
+    }
+
+    /// Bazı oynatıcılar sarmada "Şimdi Çalıyor" bilgisini bir an tamamen siler ve aynısını yeniden yayınlar (Chrome'daki
+    /// canlı yayınlar: her sarmada `payload: null`, 0,5–1,7 sn sonra aynı başlık; 31 Aralık 2026 ölçümü). Bilgi
+    /// boşalınca oturum hemen bitirilmez: son bilgi `sessionEndGrace` boyunca korunur, bu sürede bir bilgi gelirse
+    /// kanat kapanıp açılmaz, aynı parça için bildirim de çıkmaz. Süre dolduğunda hâlâ bilgi yoksa oturum biter.
+    private func reconcile(endingSession: Bool) {
         let candidates = sources.compactMap { source in latest[source.id].map { (source.id, $0) } }
         let chosen = Self.choose(candidates, active: activeSourceID)
+        if chosen == nil, nowPlaying != nil, !endingSession {
+            if sessionEndTask == nil {
+                let grace = sessionEndGrace
+                sessionEndTask = Task { [weak self] in
+                    try? await Task.sleep(for: grace)
+                    guard !Task.isCancelled, let self else { return }
+                    self.sessionEndTask = nil
+                    self.reconcile(endingSession: true)
+                }
+            }
+            return
+        }
+        sessionEndTask?.cancel()
+        sessionEndTask = nil
 
         let wasPlaying = isPlaying
         let hadSession = nowPlaying != nil
