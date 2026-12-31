@@ -496,15 +496,9 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                            "\(label): a separate shrink started during the pointer-exit grace")
             }
             _ = await wait(900) { pathAnimation() != nil }
-            // Without music the island still closes to the wings first, then tucks into the notch.
-            let passesWings = rest == .idle && AppMotion.effectiveStyle(model.motionStyle) != .reduced
+            // Without music the island closes straight into the notch (no stop at the wings).
             let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
-            var close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
-            if passesWings {
-                close?.wings = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics).size
-                check(model.presentation == .idle && model.machine.restingActivity == nil,
-                      "\(label): the visual rest changed the island state")
-            }
+            let close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
             let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park
                 && host(in: canvas)?.isDormant == true }
             check(closed, "\(label): close did not return to the same resting bounds")
