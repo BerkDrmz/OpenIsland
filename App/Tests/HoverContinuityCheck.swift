@@ -341,8 +341,7 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
         let compact = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics)
         func atCompactBounds() -> Bool {
             guard let bounds = shape.path?.boundingBoxOfPath else { return false }
-            let outline = outlineSize(compact, style: model.metrics.style)
-            return abs(bounds.width - outline.width) < 0.001 && abs(bounds.height - outline.height) < 0.001
+            return abs(bounds.width - compact.size.width) < 0.001 && abs(bounds.height - compact.size.height) < 0.001
         }
         _ = await wait(2200) { model.presentation == .compact(.media) && atCompactBounds()
             && shape.animation(forKey: NativeSurfaceMotion.animationKey) == nil }
@@ -427,8 +426,7 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             // tolerance between the previous animation and first sample.
             let initial = [first.width - from.width, first.height - from.height,
                            first.midX - from.midX, first.minY - from.minY]
-            let body = outlineSize(layout, style: model.metrics.style)
-            let final = [last.width - body.width, last.height - body.height,
+            let final = [last.width - layout.size.width, last.height - layout.size.height,
                          last.midX - canvas.bounds.midX, last.minY - layout.topInset]
             check((initial + final).allSatisfy { abs($0) < 0.001 },
                   "\(label): shell bounds/anchor differ: start \(initial); end \(final)")
@@ -503,7 +501,7 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
             var close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
             if passesWings {
-                close?.wings = outlineSize(IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics), style: model.metrics.style)
+                close?.wings = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics).size
                 check(model.presentation == .idle && model.machine.restingActivity == nil,
                       "\(label): the visual rest changed the island state")
             }
@@ -590,7 +588,7 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
             // Drive compact-media geometry only; no Apple Events, no player
             // launch, and no change to the user's playback or audio.
             model.send(rest == .idle ? .mediaSessionEnded : .mediaPlaybackChanged(isPlaying: true))
-            let size = outlineSize(IslandLayoutEngine.layout(for: rest, metrics: model.metrics), style: model.metrics.style)
+            let size = IslandLayoutEngine.layout(for: rest, metrics: model.metrics).size
             // The path's box includes sub-point curve rounding, so sizes are compared within a point.
             let ready = await wait(2000) {
                 let box = shape.path!.boundingBoxOfPath.size
@@ -734,11 +732,4 @@ private final class OutlineRecording: NSObject, SCStreamOutput, Sendable {
                           coverWidth: max(0, coverRight - coverLeft + 1), coverX: (coverLeft + coverRight) / 2)
         frames.withLock { $0.append(frame) }
     }
-}
-
-/// 31 Aralık 2026: notch'ta üst köşe kulakları yok; çizilen yolun genişliği gövdedir (yerleşim − 2 × kulak payı).
-func outlineSize(_ layout: IslandLayout, style: IslandStyle) -> CGSize {
-    guard style == .notch else { return layout.size }
-    let flare = max(min(layout.topCornerRadius, layout.size.width / 4), 0)
-    return CGSize(width: layout.size.width - flare * 2, height: layout.size.height)
 }
