@@ -182,7 +182,9 @@ final class IslandCoordinator {
             guard let self, !self.environment.lifecycle.sessionInactive,
                   let session = CGSessionCopyCurrentDictionary() as? [String: Any],
                   session[kCGSessionOnConsoleKey as String] as? Bool == true else { return false }
-            if earlyLogin && session[kCGSessionLoginDoneKey as String] as? Bool != true { return false }
+            // 31 Aralık 2026: erken oturumda `kCGSessionLoginDoneKey` beklenmez. Bayrak yalnız açılış öğeleri
+            // aşamasında (şifreden ~20 sn sonra) gelir; masaüstü ve ada çok önce görünür. Görünürlük (aşağıdaki
+            // örtülme denetimi) ve konsol oturumu yeterlidir.
             // The wake event can arrive while the login window still owns the screen.
             return session["CGSSessionScreenIsLocked"] as? Bool != true
         }) { [weak self, weak controller] visible in

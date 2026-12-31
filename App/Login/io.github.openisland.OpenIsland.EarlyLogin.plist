@@ -8,6 +8,12 @@
     <string>Contents/Helpers/OpenIslandLogin</string>
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>io.github.openisland.OpenIsland</string>
+    </array>
     <key>RunAtLoad</key>
     <true/>
 </dict>
