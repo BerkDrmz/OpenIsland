@@ -222,9 +222,13 @@ final class IslandCanvasView: NSView {
             // Stage the destination before starting the clock. The outline
             // and removal fade must be sent in the same turn and transaction.
             let spec = AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style)
-            // 31 Aralık 2026: müzik yokken ada doğrudan çentiğe kapanır (dosya sürükleme hedefi gibi). Önce kanat boyunda
-            // durup sonra çentiğe çekilmesi, kullanıcıya çentiğin kenarlarında fazladan bir açılma gibi göründü.
-            applySurface(layout: target.layout, presentation: target.presentation, spec: spec, closing: outgoing, through: nil)
+            let restsEmpty = target.presentation == .idle || target.presentation == .peek(nil)
+            // Müzik çalmasa da ada müzik açıkkenki gibi kapanır: aynı yayla kanat boyuna iner, sonra çentiğe çekilir. Yalnız
+            // görüntüdür; fare alanı ve durum hemen kapalı adanınkidir, çalmayan müzik gösterilmez.
+            let passesWings = surfacePresentation.isExpanded && restsEmpty && style != .reduced && model.metrics.style == .notch
+                && !model.metrics.usesNotchLight && !model.machine.context.isFullscreen
+            applySurface(layout: target.layout, presentation: target.presentation, spec: spec, closing: outgoing,
+                         through: passesWings ? IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics) : nil)
             if nativeSurface?.ownsPath == true { CATransaction.flush() }
         }
         // The model keeps its pointer-exit grace. It no longer sends a
@@ -309,9 +313,11 @@ final class IslandCanvasView: NSView {
             .init(width: layout.size.width, height: layout.size.height, topRadius: layout.topCornerRadius,
                   bottomRadius: layout.bottomCornerRadius, topInset: layout.topInset)
         }
-        // Ara durak varsa son hedef gecikmeli yaydır: yay bu sürede durağa oturur (kalan < 0,3 pt). İki adım tek yörüngedir;
-        // zamanlayıcı yoktur ve sonraki kapanışta hazır yörünge kullanılır.
-        let last = waypoint == nil ? spec : SpringSpec(response: spec.response, damping: spec.damping, delay: spec.response * 1.6)
+        // Ara durak varsa son hedef gecikmeli yaydır. İki adım tek yörüngedir; zamanlayıcı yoktur ve sonraki kapanışta hazır
+        // yörünge kullanılır. 31 Aralık 2026: gecikme 1,6 → `AppMotion.wingPassDelay` yanıt süresi. Ada kanat boyuna doğru
+        // iner ama oraya oturmadan aynı yönde çentiğe akar; kanatta ~0,37 sn bekleme kullanıcıya "kenarlarda durma" gibi göründü.
+        let last = waypoint == nil ? spec
+            : SpringSpec(response: spec.response, damping: spec.damping, delay: spec.response * AppMotion.wingPassDelay)
         nativeSurface?.morph(to: pose(layout), spec: last, through: waypoint.map { (pose($0), spec) }, at: start)
         if model.metrics.style == .notch, window?.isVisible == true, wasExpanded != presentation.isExpanded,
            let nativeSurface, nativeSurface.ownsPath {

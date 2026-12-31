@@ -449,8 +449,8 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                   let expected = music.outline.values as? [CGPath] else {
                 check(false, "\(label): unavailable path samples"); return
             }
-            // The stop at the wings lasts 1.6 spring responses.
-            let stop = AppMotion.panelClosing(AppMotion.effectiveStyle(model.motionStyle)).response * 1.6 - 1.0 / 240
+            // Toward the wings the no-music close follows Music until the tuck starts (no dwell at the wings).
+            let stop = AppMotion.panelClosing(AppMotion.effectiveStyle(model.motionStyle)).response * AppMotion.wingPassDelay - 1.0 / 240
             let end = result.wings == nil ? min(result.outline.duration, music.outline.duration) : stop
             check(actual.count > 20 && expected.count > 20, "\(label): no intermediate geometry")
             // Invisible tail samples are dropped, so the two curves are read at the same time, not at the same index.
@@ -496,9 +496,15 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                            "\(label): a separate shrink started during the pointer-exit grace")
             }
             _ = await wait(900) { pathAnimation() != nil }
-            // Without music the island closes straight into the notch (no stop at the wings).
+            // Without music the island still closes to the wings first, then tucks into the notch.
+            let passesWings = rest == .idle && AppMotion.effectiveStyle(model.motionStyle) != .reduced
             let closedLayout = IslandLayoutEngine.layout(for: rest, metrics: model.metrics)
-            let close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
+            var close = captureCurve(label + " close", from: expandedBounds, to: closedLayout, opening: false)
+            if passesWings {
+                close?.wings = IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics).size
+                check(model.presentation == .idle && model.machine.restingActivity == nil,
+                      "\(label): the visual rest changed the island state")
+            }
             let closed = await wait(2600) { pathAnimation() == nil && shape.path?.boundingBoxOfPath == park
                 && host(in: canvas)?.isDormant == true }
             check(closed, "\(label): close did not return to the same resting bounds")

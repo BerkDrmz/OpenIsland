@@ -358,7 +358,7 @@ Canlı değerleri 26 Kasım 2026'da kullanıcı isteğiyle ~%20 yavaşlatıldı 
 değerlerle yapılmıştır.
 
 **Cihazda ölçülen (Canlı, Revizyon 18, ekrandan 13 ms aralıkla örnekleme):** açılışta alt kenar 0,15 sn'de hedefin
-%98'ine varır, 0,21 sn'de tepeye ulaşır (2,5 pt ≈ %2 aşım); kapanış ~0,15–0,2 sn. Günlük uygulamada her sekme, müzik çalarken Medya'nın kapandığı gibi kapanır: ada kanat boyuna iner, kapak ve nabız kanatlara taşınır. Müzik yokken ada kanatta durmadan doğrudan çentiğe kapanır (31 Aralık 2026; `applySurface(through:)` yalnız ara durak gerektiğinde kullanılır). (NotchNook ölçümü: açılış tepesi
+%98'ine varır, 0,21 sn'de tepeye ulaşır (2,5 pt ≈ %2 aşım); kapanış ~0,15–0,2 sn. Günlük uygulamada her sekme, müzik çalarken Medya'nın kapandığı gibi kapanır: ada kanat boyuna iner, kapak ve nabız kanatlara taşınır. Müzik yokken aynı hareketle kanat boyuna doğru iner ve orada durmadan çentiğe akar (tek yörünge, `applySurface(through:)`; çentiğe dönüş `AppMotion.wingPassDelay` = 0,45 yanıt süresi gecikir, 31 Aralık 2026). (NotchNook ölçümü: açılış tepesi
 0,26 sn, %5,6 aşım; kapanış 0,22 sn.)
 
 İçerik geçişi ölçek kullanmaz (açılır pencere hissi vermemesi için): yüzey büyümeye başladıktan hemen sonra
