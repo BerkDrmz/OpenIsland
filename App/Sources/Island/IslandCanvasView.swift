@@ -222,13 +222,9 @@ final class IslandCanvasView: NSView {
             // Stage the destination before starting the clock. The outline
             // and removal fade must be sent in the same turn and transaction.
             let spec = AppMotion.morph(from: surfacePresentation, to: target.presentation, style: style)
-            let restsEmpty = target.presentation == .idle || target.presentation == .peek(nil)
-            // Müzik çalmasa da ada müzik açıkkenki gibi kapanır: aynı yayla kanat boyuna iner, sonra çentiğe çekilir. Yalnız
-            // görüntüdür; fare alanı ve durum hemen kapalı adanınkidir, çalmayan müzik gösterilmez.
-            let passesWings = surfacePresentation.isExpanded && restsEmpty && style != .reduced && model.metrics.style == .notch
-                && !model.metrics.usesNotchLight && !model.machine.context.isFullscreen
-            applySurface(layout: target.layout, presentation: target.presentation, spec: spec, closing: outgoing,
-                         through: passesWings ? IslandLayoutEngine.layout(for: .compact(.media), metrics: model.metrics) : nil)
+            // 31 Aralık 2026: müzik yokken ada doğrudan çentiğe kapanır (dosya sürükleme hedefi gibi). Önce kanat boyunda
+            // durup sonra çentiğe çekilmesi, kullanıcıya çentiğin kenarlarında fazladan bir açılma gibi göründü.
+            applySurface(layout: target.layout, presentation: target.presentation, spec: spec, closing: outgoing, through: nil)
             if nativeSurface?.ownsPath == true { CATransaction.flush() }
         }
         // The model keeps its pointer-exit grace. It no longer sends a
