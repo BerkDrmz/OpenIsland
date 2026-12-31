@@ -313,11 +313,9 @@ final class IslandCanvasView: NSView {
             .init(width: layout.size.width, height: layout.size.height, topRadius: layout.topCornerRadius,
                   bottomRadius: layout.bottomCornerRadius, topInset: layout.topInset)
         }
-        // Ara durak varsa son hedef gecikmeli yaydır. İki adım tek yörüngedir; zamanlayıcı yoktur ve sonraki kapanışta hazır
-        // yörünge kullanılır. 31 Aralık 2026: gecikme 1,6 → `AppMotion.wingPassDelay` yanıt süresi. Ada kanat boyuna doğru
-        // iner ama oraya oturmadan aynı yönde çentiğe akar; kanatta ~0,37 sn bekleme kullanıcıya "kenarlarda durma" gibi göründü.
-        let last = waypoint == nil ? spec
-            : SpringSpec(response: spec.response, damping: spec.damping, delay: spec.response * AppMotion.wingPassDelay)
+        // Ara durak varsa son hedef gecikmeli yaydır: yay bu sürede durağa oturur (kalan < 0,3 pt). İki adım tek yörüngedir;
+        // zamanlayıcı yoktur ve sonraki kapanışta hazır yörünge kullanılır.
+        let last = waypoint == nil ? spec : SpringSpec(response: spec.response, damping: spec.damping, delay: spec.response * 1.6)
         nativeSurface?.morph(to: pose(layout), spec: last, through: waypoint.map { (pose($0), spec) }, at: start)
         if model.metrics.style == .notch, window?.isVisible == true, wasExpanded != presentation.isExpanded,
            let nativeSurface, nativeSurface.ownsPath {

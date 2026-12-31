@@ -26,8 +26,6 @@ enum AppMotion {
     static let reduced = SpringSpec(response: 0.24, damping: 1)
     static let livelyExpand = SpringSpec(response: 0.31, damping: 0.8)
     static let livelyCollapse = SpringSpec(response: 0.23, damping: 1)
-    /// Müziksiz kapanışta (kanat boyundan geçen tek yörünge) çentiğe dönüşün gecikmesi, yanıt süresi cinsinden.
-    static let wingPassDelay = 0.45
     static let livelyNotice = SpringSpec(response: 0.37, damping: 0.76)
     static let livelyHover = SpringSpec(response: 0.25, damping: 0.7)
     static let livelyContentIn = SpringSpec(response: 0.23, damping: 1, delay: 0.02)

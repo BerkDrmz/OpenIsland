@@ -449,8 +449,8 @@ final class HoverContinuityCheck: NSObject, NSApplicationDelegate {
                   let expected = music.outline.values as? [CGPath] else {
                 check(false, "\(label): unavailable path samples"); return
             }
-            // Toward the wings the no-music close follows Music until the tuck starts (no dwell at the wings).
-            let stop = AppMotion.panelClosing(AppMotion.effectiveStyle(model.motionStyle)).response * AppMotion.wingPassDelay - 1.0 / 240
+            // The stop at the wings lasts 1.6 spring responses.
+            let stop = AppMotion.panelClosing(AppMotion.effectiveStyle(model.motionStyle)).response * 1.6 - 1.0 / 240
             let end = result.wings == nil ? min(result.outline.duration, music.outline.duration) : stop
             check(actual.count > 20 && expected.count > 20, "\(label): no intermediate geometry")
             // Invisible tail samples are dropped, so the two curves are read at the same time, not at the same index.
