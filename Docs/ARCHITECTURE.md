@@ -376,12 +376,12 @@ Görsel panel (`NotchPanel`) sabit bir tuvaldir ve yeniden boyutlanmaz: `canvasS
 
 **Genişlemiş çentik (Revizyon 18):** açık ada ayrı bir açılır pencere gibi değil, fiziksel çentiğin doğal devamı
 gibi görünür:
-- üst kenar ekranın tavanında ve çentiğe kesintisiz bağlıdır; üst köşelerde çentiğin kendi köşeleri gibi küçük
-  içbükey kulaklar (10 pt), altta sıkı sürekli eğrilik (28 pt; eskiden kart gibi 32);
+- üst kenar ekranın tavanında ve çentiğe kesintisiz bağlıdır; yanlar üst kenara düz iner (31 Aralık 2026'ya kadar
+  üst köşelerde 10 pt içbükey kulaklar vardı; gövde aynı yerde kaldı), altta sıkı sürekli eğrilik (28 pt; eskiden kart gibi 32);
 - notch'ta gölge ve cam kenar ışığı yoktur (`elevation 0`, `edgeHighlight 0`): gövde saf #000000'dır, çentik
   bandında ve altında hiç piksel yoktur (tanılama betiği denetler). Çentiksiz ekrandaki pill yüzen kapsül olarak
   ayrışmaya devam eder;
-- bırakma hedefi aynı kulak ve köşeleri kullanır.
+- bırakma hedefi aynı köşeleri kullanır.
 
 **Boyut hesabı:**
 - Gövde = gerçek içerik + yan boşluk (10 kulak + 10) + başlık (çentik + 2) + alt boşluk (10). Revizyon 18'de
@@ -639,8 +639,7 @@ kapağın 24 × 24 pikseline göre hesaplanır; çubuklar aynı kalır, ek anima
   gerekirse az miktar beyaz karıştırılır. Siyah-beyaz kapakta gümüş.
 - Ayarlar › Genel › "Müzik nabzı albüm renginde" (varsayılan açık); kapalıyken amber.
 
-**Ada şekli:** kulaklar gövdeye `Path.union` yerine aynı yönlü alt yol olarak eklenir (yol başına ~14 µs → ~0,9 µs;
-nonzero dolguda aynı alan). Gövdenin yönü her çağrıda uç noktalarından denetlenir; değişirse birleşime dönülür.
+**Ada şekli:** notch yolu yalnız gövdedir (üst köşe kulakları 31 Aralık 2026'da kaldırıldı); gövde `topRadius` kadar içeriden başlar.
 
 **Pil tasarrufu (`EnergyRules`, IslandCore, testli; `EnergyStateMonitor`):** müzik nabzı ve çalışan süre
 göstergeleri render sunucusunda iş yapar; uygulama sürecinin düşük CPU kullanımı, GPU veya pilin sıfır

@@ -6,8 +6,7 @@ import SwiftUI
 ///
 /// - Gövdenin alt köşeleri Apple'ın **sürekli eğrilik** (squircle) köşeleridir
 ///   (`UnevenRoundedRectangle(style: .continuous)`); dairesel yay değil.
-/// - `notch` stilinde üstteki içbükey "kulaklar" gövdeyle aynı yönde çizilip tek yola alt yol olarak eklenir:
-///   dolgu ve kırpma aynı kesintisiz alanı kullanır, dikiş çizgisi oluşmaz (bkz. `path(in:)`).
+/// - `notch` stilinde gövde, `topRadius` kadar içeriden başlar; üst köşelerde dışa kıvrım yoktur (31 Aralık 2026).
 /// - Boyut ve iki yarıçap aynı yay ile animasyonlanır; köşeler hiçbir karede kopmaz.
 struct IslandShape: InsettableShape {
     var style: IslandStyle
@@ -48,78 +47,10 @@ struct IslandShape: InsettableShape {
                 style: .continuous
             ).path(in: body)
 
-            // İç (inset) yol yalnızca kenar ışığı içindir; kulaklar menü çubuğunda kalır ve parlamaz.
-            guard insetAmount == 0, flare > 0.5 else { return bodyPath }
-            let flares = Self.flares(in: rect, radius: flare)
-            // Kulaklar gövdeyle aynı yönde çizilir: tek yolun alt yolları olarak eklenince sıfırdan farklı (nonzero)
-            // dolgu ve kırpma birleşimle aynı alanı verir. Yön, dikdörtgen boyutundan bağımsızdır; animasyonun her
-            // karesinde yolu dolaşmak yerine tek bir örnek için statik olarak belirlenir. `Path.union`
-            // (CoreGraphics ClipperLib) her karede ~14 µs, ekleme ~0,9 µs (ölçüm, 175 boyut/yarıçap; piksel farkı
-            // yalnızca birleşimin eğrileri çokgene çevirdiği kenar yumuşatmasında, en çok 12/255).
-            guard Self.bodyPathUsesPositiveWinding else { return bodyPath.union(flares) }
-            var path = bodyPath
-            path.addPath(flares)
-            return path
+            // 31 Aralık 2026: üst köşelerdeki dışa kıvrık "kulaklar" kaldırıldı (kullanıcı isteği). Gövde aynı yerde ve aynı
+            // boyutta kalır (`bodyInset`, içerik ve fare alanı değişmez); yanlar üst kenara düz iner.
+            return bodyPath
         }
-    }
-
-    /// UnevenRoundedRectangle'ın kontur yönü boyut ve yarıçaptan bağımsızdır; morf sırasında tekrar hesaplama.
-    private static let bodyPathUsesPositiveWinding: Bool = {
-        let sample = UnevenRoundedRectangle(
-            topLeadingRadius: 0, bottomLeadingRadius: 16,
-            bottomTrailingRadius: 16, topTrailingRadius: 0,
-            style: .continuous
-        ).path(in: CGRect(x: 0, y: 0, width: 80, height: 60))
-        return isPositivelyOriented(sample)
-    }()
-
-    /// Yolun uç noktalarından yönü (y aşağı koordinatta saat yönü = pozitif alan). Örnek yol başına bir kez çalışır.
-    private static func isPositivelyOriented(_ path: Path) -> Bool {
-        var area: CGFloat = 0
-        var first: CGPoint?
-        var last: CGPoint?
-        func step(to point: CGPoint) {
-            if let last { area += last.x * point.y - point.x * last.y }
-            last = point
-        }
-        path.forEach { element in
-            switch element {
-            case .move(let point): first = point; last = point
-            case .line(let point): step(to: point)
-            case .quadCurve(let point, _): step(to: point)
-            case .curve(let point, _, _): step(to: point)
-            case .closeSubpath: if let first { step(to: first) }
-            }
-        }
-        return area > 0
-    }
-
-    /// Üst köşelerdeki içbükey geçişler. Kübik kontrol noktaları (0,45/0,55) çembersel yaydan
-    /// daha yumuşak bir eğrilik geçişi verir; gövdeye 1 pt taşarak birleşimi garanti eder.
-    private static func flares(in rect: CGRect, radius r: CGFloat) -> Path {
-        var path = Path()
-        // Sol
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX + r + 1, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX + r + 1, y: rect.minY + r))
-        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY + r))
-        path.addCurve(
-            to: CGPoint(x: rect.minX, y: rect.minY),
-            control1: CGPoint(x: rect.minX + r, y: rect.minY + r * 0.45),
-            control2: CGPoint(x: rect.minX + r * 0.55, y: rect.minY)
-        )
-        path.closeSubpath()
-        // Sağ (ayna)
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addCurve(
-            to: CGPoint(x: rect.maxX - r, y: rect.minY + r),
-            control1: CGPoint(x: rect.maxX - r * 0.55, y: rect.minY),
-            control2: CGPoint(x: rect.maxX - r, y: rect.minY + r * 0.45)
-        )
-        path.addLine(to: CGPoint(x: rect.maxX - r - 1, y: rect.minY + r))
-        path.addLine(to: CGPoint(x: rect.maxX - r - 1, y: rect.minY))
-        path.closeSubpath()
-        return path
     }
 }
 
